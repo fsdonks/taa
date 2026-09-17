@@ -367,12 +367,15 @@
 ;;This will create a default optimized run-plan for
 ;;the workbook at in-path
 (defn emit-plan [in-path input-map node-count
-                 & {:keys [out-path] :or {out-path "plan.edn"}
+                 & {:keys [out-path]
+                    :or {out-path "plan.edn"}
                     :as taa-opts}]
-  (let [res (->> (apply taa-run-plan [in-path input-map taa-opts])
+  (let [_  (prn {:taa-options taa-opts})
+        res (->> (apply taa-run-plan [in-path input-map taa-opts])
                  (optimized-run-plan node-count))
-        _    (println [:spitting :run-plan :to (.getAbsolutePath ^java.io.File (io/file "planBP.edn"))])
-        _    (save-run-plan out-path res)]
+        _   (println [:spitting :run-plan :to
+                      (.getAbsolutePath ^java.io.File (io/file out-path))])
+        - (save-run-plan out-path res)]
     res))
 
 ;;when we want to run from a pre-existing plan, we just load

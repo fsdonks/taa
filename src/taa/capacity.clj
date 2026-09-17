@@ -241,6 +241,20 @@
                          src-war-idaho
                          rc-unavailable input-map)))
 
+;;we should have more safety here.
+;;or allow title/untds optionally.
+;;right now it's hard coded to UNTDS
+
+(defn ensure-some-vignettes [xs]
+  (if-not (seq xs)
+    (throw (ex-info "We had a problem processing the vignettes file during out
+                     input prep. This stems from taa.capacity/vignettes-to-file
+                     and its expectation the the supply-demand workbook contains
+                     the EXACT fields SRC and UNTDS in a worksheet named
+                     SupplyDemand. Maybe you have TITLE or Title instead of
+                     UNTDS? Maybe your SupplyDemand workbook doesn't have a
+                     sheet named SupplyDemand?" {})) xs))
+
 
 (defn get-vignettes
   "Return the vignette table records used for Demand Builder."
@@ -268,9 +282,10 @@
        (map (fn [r]
               (select-keys r (concat [:SRC :UNTDS]
                                      (map keyword vignette-names)))))
+       (ensure-some-vignettes)
        (get-vignettes)
-       (util/records->xlsx (io/file-path out-dir
-                           "vignettes.xlsx") "Sheet1")))
+       (util/records->xlsx (io/file-path out-dir "vignettes.xlsx")
+                           "Sheet1")))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;supply building tools
