@@ -381,7 +381,7 @@
     (str
      ;;start of tag
      "{"
-     (when (bin? bin-forward? compo "RA" ac-forward)       
+     (when (bin? bin-forward? compo "RA" ac-forward)
        (tag-forward ac-forward))
      (when (bin? bin-forward? compo "USAR" rc-forward)
        (tag-forward rc-forward))
@@ -429,7 +429,8 @@
       :T2 30
       :T3 60)
      (select-keys [:RC :RA :RC_Available :SRC :T2 :T3]) )))
-
+;;TODO: revisit the edta-recs stuff here, we don't use it and it's a sideffect that can fail.
+;;Just remove it. I don't think we provide anything to them.
 (defn merge-rc [merge-rc? rc-unavailables {:keys [upper-rc
                                                   upper
                                                   min-distance]
@@ -450,7 +451,8 @@
              edta-recs)]
       modified-recs)
     recs))
-
+;;TODO: Spec out the supplydemand records, which fields must exist (right now [:SRC :UNTDS :RA :USAR])
+;;TODO: when we merge, retain the merge info in tags?
 (defn supply-table
   "Create the SupplyRecord for m4 from the SupplyDemand worksheet."
   [record-map rc-default-policy rc-unavailables
@@ -462,17 +464,14 @@
         rs (->> (record-map "SupplyDemand")
                 (replace-nils [:RA :USAR :ARNG])
                 (merge-rc merge-rc? rc-unavailables input-map)
-                (map ( fn [r] ( select-keys r
-                               kept-cols))))
-        tblr (columns->records rs
-                               [:SRC :UNTDS] :Quantity :Component)
-        policy-map (->> (record-map "policy_map") 
-                        (reduce (fn [acc {:keys [SRC
-                                                 CompositePolicyName]}]
+                (map (fn [r] (select-keys r kept-cols))))
+        tblr (columns->records rs [:SRC :UNTDS] :Quantity :Component)
+        policy-map (->> (record-map "policy_map")
+                        (reduce (fn [acc {:keys [SRC CompositePolicyName]}]
                                   (assoc acc SRC
                                          CompositePolicyName)) {}))
-        policy-map5 ( into {} (map ( fn [ [ s policy] ] [ ( subs s 0 5)
-                                                         policy])
+        policy-map5 (into {} (map (fn [[s policy]]
+                                    [( subs s 0 5) policy])
                                    policy-map))
         forward-nums (forward-quantities record-map input-map)
         final-recs (for [{:keys [Component SRC] :as r} tblr
@@ -484,12 +483,13 @@
                                           p
                                           rc-default-policy))]]
                      (assoc
-                      (clojure.set/rename-keys (merge other-fields
-                                                      r) {:UNTDS :OITitle})
-                      :Component (case Component "RA" "AC" "ARNG"
-                                       "NG" "USAR" "RC")
-                      :Policy (if (= Component "RA") "Auto"
-                                  policy)
+                      (clojure.set/rename-keys
+                       (merge other-fields r) {:UNTDS :OITitle})
+                      :Component (case Component
+                                   "RA"   "AC"
+                                   "ARNG" "NG"
+                                   "USAR" "RC")
+                      :Policy (if (= Component "RA") "Auto" policy)
                       :Tags  (tag-supply bin-forward? Component SRC
                                          forward-nums
                                          rc-unavailables
@@ -578,7 +578,11 @@
         table-res (merge initial-tables {"DemandRecords" demand-table
                                          "SupplyRecords" supply-table
                                          "PeriodRecords" period-table
-                                         "Parameters" parameter-table})]
+                                         "Parameters" parameter-table})
+        ;;TODO
+        ;;we can fix the generated tables here by ordering according to our schemas.
+        ;;use marathon.schemas/known-schema and reordering table columns by schema field vector.
+        ]
     (xl/tables->xlsx out-path table-res)
     ))
 
@@ -941,6 +945,14 @@
 ;;look like all literal values, so make one function call (do-taa) in usage
 ;;with a map, then I simply need to load-file usage (keep this call
 ;;commented in usage and keep an accompanying clj file to call it
+
+;;TODO: path to eliminate SE- prefix requirement in timeline/agenda
+;;references:
+;;Right now, TAA emits the forge file associated with the forgepath, into
+;;a file named FORGE_SE-forgename, where forgename is from the input-map
+;;entry for :forge-files, {forgename forgepath}
+;;So given {"2" "path/to/2.xlsx"}, we get a file emitted as "FORGE_SE-2.txt"
+;;and when we compose the timeline, it resolves SE-2 in the timeline to FORGE_SE-2.txt somehow.
 (defn prep-builder-files
   "Setup directories and input files for demand builder."
   [builder-inputs-path
@@ -966,8 +978,12 @@
           :let [in-path (if *testing?*
                           forge-file-name
                           (io/file-path resources-root forge-file-name))]]
-          (save-forge in-path (io/file-path outputs-path
+          (save-forge in-path (io/file-path outputs-path ;;TODO: Can we elide the SE- requirement? This is forced.
                                             (str "FORGE_SE-" forge-name ".txt")))))
+
+;;TODO: generalize to recognize set-demand-params shortcut function and act appropriately.
+;;e.g., if it's a demand-map, just wrap with (taa.capacity/demand-processor set-demand-params) function directly,
+;;if it's a function use directly etc.
 (defn preprocess-taa
   "Does all of the input preprocessing for taa. Returns the path to
   the m4 workbook that was generated as a result."
