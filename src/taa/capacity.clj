@@ -429,6 +429,7 @@
       :T2 30
       :T3 60)
      (select-keys [:RC :RA :RC_Available :SRC :T2 :T3]) )))
+
 ;;TODO: revisit the edta-recs stuff here, we don't use it and it's a sideffect that can fail.
 ;;Just remove it. I don't think we provide anything to them.
 (defn merge-rc [merge-rc? rc-unavailables {:keys [upper-rc
@@ -451,6 +452,7 @@
              edta-recs)]
       modified-recs)
     recs))
+
 ;;TODO: Spec out the supplydemand records, which fields must exist (right now [:SRC :UNTDS :RA :USAR])
 ;;TODO: when we merge, retain the merge info in tags?
 (defn supply-table
@@ -948,6 +950,8 @@
 
 ;;TODO: path to eliminate SE- prefix requirement in timeline/agenda
 ;;references:
+;;TODO: Deprecate after we move to agendas.
+
 ;;Right now, TAA emits the forge file associated with the forgepath, into
 ;;a file named FORGE_SE-forgename, where forgename is from the input-map
 ;;entry for :forge-files, {forgename forgepath}
@@ -981,9 +985,7 @@
           (save-forge in-path (io/file-path outputs-path ;;TODO: Can we elide the SE- requirement? This is forced.
                                             (str "FORGE_SE-" forge-name ".txt")))))
 
-;;TODO: generalize to recognize set-demand-params shortcut function and act appropriately.
-;;e.g., if it's a demand-map, just wrap with (taa.capacity/demand-processor set-demand-params) function directly,
-;;if it's a function use directly etc.
+;;TODO: detect inputmap v2 and dispatch on new codepath in the presence of agenda entries.
 (defn preprocess-taa
   "Does all of the input preprocessing for taa. Returns the path to
   the m4 workbook that was generated as a result."

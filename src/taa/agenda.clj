@@ -4,10 +4,17 @@
 ;;a unified representation of :agenda/items and :agenda/sources,
 ;;along with an extensible multimethod that can adapt to new types
 ;;of data sources that yield demand records.
+
+;;It occurs to me that this is a substantial piece of a much larger
+;;topic w.r.t. building M4 (typically TAA style) workbooks in general.
+;;There is probably a nicer place to collate our stuff, like project
+;;synthesis or something, wherein we have established automation paths
+;;for building MARATHON project/workbook inputs.
 (ns taa.agenda
   (:require [spork.util [io :as io] [table :as tbl]]
             [spork.util.excel.core :as xl]
-            [marathon.analysis.util :as a]))
+            [marathon.analysis.util :as a]
+            [demand_builder.forgeformatter :as ff]))
 
 ;;TODO:
 ;;With the cases of Forward demands, HD, and Cannibalization, we have these
@@ -307,7 +314,7 @@
 
 ;;default workflow is to apply the item's rules to produce
 ;;one or more demand records, then map the merge template fn over them.
-(defmulti agenda-item->demand (fn [input-map {:keys [type] :as item}] type))
+(defmulti agenda-item->demands (fn [input-map {:keys [type] :as item}] type))
 
 ;;I think we'll relax this a bit.
 ;;legacy:
@@ -360,12 +367,20 @@
 (vignettes-to-file (workbook-recs "SupplyDemand") vignettes
                    builder-inputs-path)
 
+;;we can resolve filepaths that point to xlsx files with an extra child
+;;as a worksheet.  Makes it easier to call our shots.
+;;basically db adapter / table provider API that can extend to xlsx files.
+;;would allow us to use multiple sheets in a workbook.  big expressive win.
+;;or connect to a db etc.  think about it.
+
 ;;man we've written this several times lol, ah well.
 ;;it suits our custom purpose for just grabbing xlsx stuff.
 ;;maybe we can encode sheetpaths to make it extra cool.
 ;;default (no sheet path) grab the first worksheet.
 ;;otherwise grab a named sheet in the path (TODO)
 ;;can we encode sheetpaths?
+
+;;maybe this can live in taapost and just get reused.  dunno.
 (defn as-table [in]
   (cond (extends? spork.util.table/ITabular (type in))
         in
@@ -387,17 +402,32 @@
             path))
         (coll? src) src))
 
+(defn closest-source [{:keys [resources-root] :agenda/keys [sources] :as input-map}
+                      {:keys [id type opts] :as item}]
+  (let [res  (if-let [custom (some-> opts :source)]
+               custom
+               (if-let [src (or  (get sources id)
+                                 (get sources type)
+                                 (get sources :default))]
+                 src
+                 (throw (ex-info "could not resolve source!"
+                                 {:in {:item item :agenda/sources sources}}))))]
+    (resolve-source resources-root res)))
+
 ;;try to use the item's custom source, otherwise look by id, otherwise
 ;;by type, otherwise by default.
 (defn resolve-item [{:keys [get-source] :agenda/keys [sources] :as input-map}
                     {:keys [id type opts] :as item}]
+  (get-source (closest-source input-map item))
+  #_
   (if-let [custom (some-> opts :source)]
     (get-source custom)
     (if-let [src (or  (get sources id)
                       (get sources type)
                       (get sources :default))]
       (get-source src)
-      (throw (ex-info "could not resolve source!" {:in {:item item :agenda/sources sources}})))))
+      (throw (ex-info "could not resolve source!"
+                      {:in {:item item :agenda/sources sources}})))))
 
 ;;TODO pickup on col options
 ;;this is a supply demand thing.
@@ -405,7 +435,7 @@
 ;;for rotational demands, we expect a table of SRC K
 ;;we just emit demand records for each one.
 (defn vignette->demands [input-map item]
-  (let [data (resolve-item input-map item) ;;a table of backing data.
+  (let [data     (resolve-item input-map item) ;;a table of backing data.
         colname  (or (some-> item :opts :column)
                      (item :id))
         col (keyword colname)]
@@ -414,12 +444,12 @@
          (tbl/table-records)
          (map (fn [r] (assoc r :Vignette colname))))))
 
-(defmethod agenda-item->demand :rotational [input-map item]
+(defmethod agenda-item->demands :rotational [input-map item]
   (vignette->demands input-map item))
 
 ;;how are fenced different?
 ;;this is identical.
-(defmethod agenda-item->demand :fenced [input-map item]
+(defmethod agenda-item->demands :fenced [input-map item]
   (vignette->demands input-map item))
 
 
@@ -451,15 +481,15 @@
          :Priority 1
          :DemandGroup name))
 
-(defmethod agenda-item->demand :HD [input-map item]
-  (->> (vignette->demand input-map item)
+(defmethod agenda-item->demands :HD [input-map item]
+  (->> (vignette->demands input-map item)
        (map #(merge (hd-record (item :id)) % ))))
 
 ;;rc-unavailable -> cannibalization
 ;;we compute unavailable percentages here (supply side handles that),
 ;;we really want the complement of the RCAvailable amount.  So we pull in
 ;;the supply from the data source columns and compute it directly.
-(defmethod agenda-item->demand :rc-unavailable [input-map item]
+(defmethod agenda-item->demands :rc-unavailable [input-map item]
   (let [data (resolve-item input-map item) ;;a table of backing data.
         colname  (or (some-> item :opts :column)
                      (item :id))
@@ -478,16 +508,82 @@
            (tbl/rename-fields {col :rcavail})
            (tbl/table-records)
            (map (fn [{:keys [SRC ARNG USAR rcavail]}]
-                  (merge nonbog-record
+                  (merge cannibalization-record
                          {:SRC SRC :Quantity (- (+ ARNG USAR) rcavail)})))))))
+
+;;Option to use non-tabular SRC_by_Day sheet from FORGE in event more specific
+;;phase timing is needed for corner cases
+(comment
+
+  
+  (defn forgefile->records [filename]
+    (let [vignette (clojure.string/replace (last (clojure.string/split filename #"FORGE_")) (str "." (io/fext filename)) "")
+          input (read-forge filename)
+          last-phase (last (sort (:phases input)))]
+      (for [m (flatten (map #(reduce-records (->record % (:phases input))) (:data input)))]
+        (-> (assoc m :DemandGroup vignette) (assoc :Vignette vignette)))))
+  
+  ;;basically just rip the phases from the first row of the sheet,
+  ;;then the data from the rest
+  ;;extract into phases.txt
+  ;;gets the nth row of from excel file in sheet sheet-name
+  (defn get-nth-row [xlsx sheet-name n]
+    (-> xlsx
+        (sheet-rows :sheets #{sheet-name})
+        (get sheet-name)
+        ex/contiguous-rows
+        (nth n)
+        ex/row->vec))
+
+  ;;this is just dumping to forge txt file, not interesting.
+  (defn forge->non-tab [forgefile dir sheetname scenario]
+    (let [phases (get-nth-row forgefile sheetname 0)
+          data   (get (ex/xlsx->tables forgefile :sheetnames [sheetname]
+                                       :options {:default {:skip 1}}) sheetname)
+          fields    (:fields data)
+          outfile   (str (io/as-directory dir) scenario ".txt")
+          line->tsv (fn [line] (str (apply str (for [v line] (str v "\t"))) "\n"))]
+      (when (io/fexists? outfile) (clojure.java.io/delete-file outfile))
+      (spit outfile (line->tsv phases) :append true)
+      (spit outfile (line->tsv fields) :append true)
+      (doseq [line (for [i (range (count (first (:columns data))))]
+                     (map #(nth % i) (:columns data)))]
+        (spit outfile (line->tsv line) :append true))))
+)
+
+
+;;from forge formatter and m4plugin.
+;;we'll just stand on top of legacy code, maybe replace it at somepoint since most
+;;of the demand builder stuff is pretty defunct now.
+
+;;TODO: flesh out demand record fields.
+;;This gives us Title not OITitle, need additional cleanup.
+;;Looks good overall though.  Same path that was being taken before,
+;;just WAY simpler.
+(defn src-by-day->records [path & {:keys [vignette] :or {vignette path}}]
+  (let [input      (ff/read-forge (io/file-path path)) ;;polymorphic
+        last-phase (last (sort (:phases input)))]
+    (for [m (flatten (map #(ff/reduce-records (ff/->record % (:phases input))) (:data input)))]
+      (-> (assoc m :DemandGroup vignette) (assoc :Vignette vignette)))))
 
 ;;FORGE demands are slightly different.
 ;;we try to leverage the legacy DemandBuilder functionality
 ;;as much as possible here, but do everything in-memory instead of
 ;;jamming intermediate files around.
-(defmethod agenda-item->demand :FORGE [input-map item]
-  #_
-  (vignette->demands input-map item))
+;;FORGE processing is different.
+;;We have an expected duration that comes from the data, vs. the stated
+;;duration. For now, we'll throw a warning if the duration doesn't match.
+;;Also, we have opts for handling phiv separately.  By default, we treat it
+;;as a separate DemandGroup for TAA.  We'll specify this in the input.
+;;As opposed to our other table-based processing, we don't want to resolve
+;;a table directly since SRC_By_Day is not a contiguous table, but a composition
+;;of both the phase information and the time series data.  Instead of using our
+;;memoized get-source like the others, we'll just do the normal resolve-item
+;;to derive the actual path to use.
+(defmethod agenda-item->demands :FORGE [input-map {:keys [id opts]  :as item}]
+  (let [path      (closest-source input-map item) ;;path to forge file xlsx or tsv.
+        ]
+    (src-by-day->records path)))
 
 ;;need to resolve path to project path or absolute path.
 ;;this is mildly crackheaded, but meh.
@@ -501,7 +597,7 @@
         get-template   (memoize ->merge-template)
         compute-demand (fn [item]
                          (let [merge-fn (get-template item)]
-                           (->> (agenda-item->demand input-map item)
+                           (->> (agenda-item->demands input-map item)
                                 (map merge-fn))))]
   ;;something like this, but we'd like to make sure the records are ordered correctly according
   (->> agenda
@@ -582,7 +678,7 @@
   ;;phenomenon. 71 has different phase timings. Let's update this based on the
   ;;m4book build.
 
-  (def phases-A
+  (def phases-AP
     [["comp1" 1 1334]
      ["phase1" 1335 1380]
      ["phase2" 1381 1425]
@@ -590,7 +686,7 @@
      ["phase4" 1536 2315]
      ["comp2"  2316 3649]])
 
-  (def phases-B
+  (def phases-BP
     [["comp1" 1 1334]
      ["phase1" 1335 1340]
      ["phase2" 1341 1345]
@@ -612,14 +708,14 @@
    ;;a sheet-path, or in-memory representations like a sequence of records,
    ;;or spork.util.table.Table, a tech.v3.dataset.Dataset etc.)
    :agenda/sources {:default curr-supply-demand
-                    "Alpha"   "FORGE_A.xlsx" ;;absolute or root-relative.
+                    "Alpha"  "FORGE_A.xlsx" ;;absolute or root-relative.
                     "Beta"   "FORGE_B.xlsx"}
    ;;the name of the agenda file that exists in the resource path
    :agenda/items  agenda-21
    ;;the name of the base marathon file that exists in the resources path.
    :base-m4-name "m4base.xlsx"
    ;;phases for results.txt
-   :phases phases-21
+   :phases phases-AP
    :periods-name    "periods_AP.xlsx"    ;;DEPRECATION TARGET
    :parameters-name "parameters_AP.xlsx" ;;DEPRECATION TARGET
 
@@ -675,116 +771,3 @@
 
 ;;   :bin-forward? true
 ;;   :forward-names forward-map
-
-
-
-;;LEGACY DESIGN
-(def input-map-21
-  {:resources-root inputs-outputs-path
-   ;;what usage.clj should be specifying:
-   ;;path to SupplyDemand (also has a policy_map worksheet)
-   ;;no matching clause exceptions might be for N/As in excel formulas.
-   ;; when reading workbooks into clojure. Change these values to
-   ;; something else like "na".
-   ;;Will also get an error when some values for idaho and RC available
-   ;;aren't numbers .... turn stuff to 0's or delete.
-   ;;make sure strength in SRC_By_Day has numbers! if not, set to 0
-   ;;Assume SRC_By_Day is in SupplyDemand
-   ;;The name of the supply demand file that exists in the
-   ;;resources-root folder
-   :supp-demand-name curr-supply-demand
-   ;;Same 4a end day for both legacy demands!
-   :policy-map-name "policy_mappings.xlsx"
-   ;;a set of vignettes to keep from SupplyDemand (ensure SupplyDemand
-   ;;has RCAvailable and HomelandDefense)
-   :vignettes vignettes-2
-   ;;a default RC policy name
-   :default-rc-policy "TAA22-26_RCSurge_Default_Composite_2529_AP"
-   ;;a post process function with priority, category, and sourcefirst
-   ;;post process demand records to copy vignette and DemandGroup and
-   ;;set priorities
-   ;;Change Forward stationed category to NonBOG, SourceFirst to NOT-RC-MIN
-   ;;PTDOS are regular {category= Rotational, SourceFirst = NOT-RC},
-   ;;Idaho-Competitoin is category= NonBOG and SourceFirst = NOT-AC-MIN
-   ;;Idaho is category= NonBOG adn SourceFirst = NOT-AC-MIN
-   :set-demand-params
-   (fn [{:keys [Vignette Category SourceFirst Operation SRC] :as r}]
-     (assoc r
-            :DemandGroup (if (clojure.string/starts-with? Operation "PH IV")
-                           (str Vignette "-PH IV")
-                           Vignette)
-            :Priority (condp = Vignette
-                        ;;intense stuff
-                        "SE-2" 4 ;P or D
-                        "SE-7" 4
-                        "DPS_2_Residual_Posture" 3
-                        "DPS_7_Residual_Posture" 3
-                        "HomelandDefense" 2
-                        "CRE" 2
-                        ;;comp stuff
-                        "Forward Stationing" 1
-                        ;;added by tom 1/22/2026
-                        "CampForwardRC" 1
-                        ;;cannibalization
-                        "RC NonBOG-War" 1
-                        ;;"CampForwardRC" 2
-                        "Rotational" 5
-                        ;;after forward and before rotational
-                        "IRF" 3
-                        "CRF" 4)
-            :Category (if (clojure.string/includes? Vignette "Forward")
-                        "Forward" Category)
-            :SourceFirst (case Vignette
-                           "DPS_2_Residual_Posture" "NOT-RC-MIN"
-                           "DPS_7_Residual_Posture" "NOT-RC-MIN"
-                           "Forward Stationing" "NOT-RC"
-                           "CampForwardRC" "NOT-AC"
-                           "IRF" "NOT-RC"
-                           "CRF" "NOT-RC"
-                           SourceFirst)
-            :Tags (if (contains? forward-names Vignette)
-                    (str {:region :forward})
-                    "")))
-   ;;an excursion name to prepend to output files
-   :identifier "21"
-   ;;the name of the timeline file that exists in the resource path
-   :timeline-name "timeline_2.xlsx"
-   :forge-files forge-21
-   ;;the name of the base marathon file that exists in the resources path.
-   :base-m4-name "base_m4book-2529.xlsx"
-   ;;phases for results.txt
-   :phases phases-21
-   ;;need to change these manually right now for the cannibal and idaho
-   ;;records. This is okay, highlights the fact that there is a separate
-   ;;pipeline for these just in case we want to go back to assuming cannibalized
-   ;;units can fill idaho. For the most recent TAA, we are currently assuming
-   ;;that cannibalized units can't be used for anything!
-   ;;this will adjust for either scenario.
-   :cannibal-start "phase1"
-   :cannibal-end "phase3"
-   :idaho-start "phase1"
-   :idaho-end "phase3"
-   :idaho-name "HomelandDefense"
-   :periods-name "periods_21_23_71.xlsx"
-   :parameters-name "parameters_2P.xlsx"
-   ;;compo lengths for rand-runs
-   :compo-lengths {"AC" 960 "RC" 2010 "NG" 2010}
-   ;;usually 30
-   :reps 30
-   ;;low bound on AC reductions, usually 0 (no AC inventory)
-   :lower 0
-   ;;Max AC growth. Usually 1 (base inventory).
-   :upper 1
-   :upper-rc 1
-   :lower-rc 1
-   :min-distance 0
-   ;;24 for TAA runs on our 2 fastest computers, 20 for other 2
-   ;;use guess-physical-cores to try to allocate 1:1 thread per core. Adding
-   ;;more threads doesn't help
-   ;;due to contention and diminishing returns.
-   :threads (marathon.analysis.util/guess-physical-cores) ;24
-   ;;include no demand should be false unless we are doing the 1-n RA runs.
-   :include-no-demand true
-   :bin-forward? true
-   :forward-names forward-map
-   :merge-re? true})
