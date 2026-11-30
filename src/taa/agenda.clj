@@ -157,53 +157,6 @@
 ;;This is a demand that is a function of supply, but since we're passing the source in,
 ;;we're all good.
 
-(def agenda-21
-  [;;Competition
-   {:id "Forward Stationing" :type :fenced
-    ;;infer that the following is to be merged.
-    :Priority 1  :StartDay 1 :Duration 1334
-    :Category "Forward" :SourceFirst "AC-MIN"
-    :region "Forward"}
-
-   #_  ;;probably doesn't exist here, but if it did...
-   {:id "CampForwardRC" :type :fenced ;:source supply-demand
-    :Priority 1  :StartDay 1 :Duration 1334 :Category "Forward" :SourceFirst "RC-MIN"
-    :region "Forward"}
-
-   ;;after forward and before rotational
-   {:id "IRF" :type :rotational  :opts {:column "IRF"} ;:source supply-demand
-    :Priority 3 :StartDay 1 :Duration 3649}
-
-   {:id "CRF" :type :rotational      ;:source supply-demand
-    :Priority 4 :StartDay 1 :Duration 3649}
-
-   {:id "Rotational" :type :rotational ;:source supply-demand
-    :Priority 5 :StartDay 1 :duration 1334}
-
-   ;;Conflict
-   ;;cannibalization, legacy impl reads from RCAvailable if present and derives %, otherwise default
-   {:id "RC NonBOG-War" :type :rc-unavailable  :opts {:column "RCAvailable"} ;:source supply-demand
-    :Priority 1 :StartDay 1356 :Duration 400}
-
-   {:id "HD" :type :HD ;:source supply-demand
-    :Priority 2 :StartDay 1335 :Duration 981 :SourceFirst "AC-MIN"}
-
-   {:id "DPS_2_Residual_Posture" :type :rotational ;:source supply-demand
-    :Priority 3 :StartDay 1335 :Duration 981 :SourceFirst "AC-MIN"}
-
-   {:id "SE-2" :type :FORGE   :opts {:separate-phase4? true} ;:source path-to-forge-21
-    :Priority 4 :StartDay 1335 :duration 981} ;;duration could be inferred.
-
-   ;;return to competition
-   {:id "Forward Stationing" :type :fenced ;:source supply-demand
-    :Priority 1  :StartDay 2316 :Duration 1334 :Category "Forward" :SourceFirst "AC-MIN"
-    :region "Forward"}
-
-   {:id "CampForwardRC" :type :fenced ;:source supply-demand
-    :Priority 1  :StartDay 2316 :Duration 1334 :Category "Forward" :SourceFirst "RC-MIN"
-    :region "Forward"}
-   ])
-
 ;;use multimethod to process demand rule by type.
 ;;we'll evaluate rules in the context of an inputmap
 ;;inputmap will supply the default (global) supply-demand and forge demand files.
@@ -430,30 +383,28 @@
                       {:in {:item item :agenda/sources sources}})))))
 
 
-;;Fields in Demand files
-(def demand-fields [:Type :Enabled :Priority :Quantity :DemandIndex :StartDay :Duration :Overlap
-                    :SRC :SourceFirst :DemandGroup :Vignette :Operation :Category
-                    :OITitle :Strength])
-
-;;adapte from forge formatter.
+;;adapted from forge formatter.
 ;;Format Vignettes and FORGE maps as Demand data maps
-(defn record->demand-record [{:keys [Quantity Duration StartDay SRC #_ForceCode Title
-                                     Strength Vignette Operation DemandGroup #_Title10_32]}]
- {:Type     "DemandRecord" ;;Type - 0
-  :Enabled   "TRUE" ;;Enabled - 1
-  :Priority  1 ;;Priority - 2
-  :Quantity  Quantity ;;Quantity (of SRCs) - 3
-  :DemandIndex  1 ;;DemandIndex - 4
-  :StartDay StartDay ;;StartDay - 5
-  :Duration Duration ;;Duration - 6
-  :Overlap  45 ;;Overlap - 7
-  :SRC SRC     ;;SRC - 8
-  :SourceFirst "Uniform" ;;SourceFirst - 9
-  :DemandGroup  (or Vignette (if (= "S-" (subs ForceCode 0 2)) ForceCode "Ungrouped"))
-  :Vignette  Vignette
-  :Operation Operation
-  :Category  "Rotational"
-  :OITitle Title})
+(defn record->demand-record [{:keys [Quantity Duration StartDay SRC
+                                     Priority Category Vignette Operation
+                                     DemandGroup Overlap SourceFirst Tags
+                                     OITitle]}]
+  {:Type         "DemandRecord" ;;Type - 0
+   :Enabled      "TRUE" ;;Enabled - 1
+   :Priority     (or Priority 1) ;;Priority - 2
+   :Quantity     Quantity ;;Quantity (of SRCs) - 3
+   :DemandIndex  0 ;;DemandIndex - 4
+   :StartDay     StartDay ;;StartDay - 5
+   :Duration     Duration ;;Duration - 6
+   :Overlap      (or Overlap 45) ;;Overlap - 7
+   :SRC          SRC     ;;SRC - 8
+   :OITitle      (or OITitle "")
+   :SourceFirst  (or SourceFirst "Uniform") ;;SourceFirst - 9
+   :DemandGroup  (or DemandGroup Vignette "Ungrouped")
+   :Vignette     (or Vignette Operation)
+   :Operation    (or Operation Vignette)
+   :Category     (or Category "Rotational")
+   :Tags         (or Tags "{}")})
 
 
 ;;TODO pickup on col options
@@ -461,13 +412,36 @@
 ;;maybe we call it vignette instead.
 ;;for rotational demands, we expect a table of SRC K
 ;;we just emit demand records for each one.
+
+;;resolve a likely title field, commensurate with OITitle, Title, UNTDS
+;;try to find exact matches then resort to case alternatives.
+(defn title-field [xs]
+  (let [match (fn [k]
+                (let [ln (name k)
+                      lower (clojure.string/lower-case ln)
+                      upper (clojure.string/upper-case ln)]
+                  (some #(when (or (= % k)
+                                   (let [tgt (name %)]
+                                     (or (= tgt ln)
+                                         (= (clojure.string/lower-case tgt) lower)
+                                         (= (clojure.string/upper-case tgt) upper))))
+                           %) xs)))]
+    (or (match :OITitle)
+        (match :Title)
+        (match :UNTDS))))
+
 (defn vignette->demands [input-map item]
   (let [data     (resolve-item input-map item) ;;a table of backing data.
         colname  (or (some-> item :opts :column)
                      (item :id))
-        col (keyword colname)]
-    (->> (tbl/select-fields [:SRC col] data)
-         (tbl/rename-fields {col :Quantity})
+        col (keyword colname)
+        title (title-field (tbl/get-fields data))
+        data (if title data
+                 (tbl/conj-field [title (vec (repeat (tbl/count-rows data)
+                                                     "No Title Field<taa.agenda/vignette->demands>"))]
+                                 data))]
+    (->> (tbl/select-fields [:SRC col title] data)
+         (tbl/rename-fields {col :Quantity title :OITitle})
          (tbl/table-records)
          (map (fn [r] (assoc r :Vignette colname))))))
 
@@ -493,7 +467,7 @@
    :Enabled "TRUE"
    :Demandindex "l"
    :Priority 4
-   (keyword "Title 10_32") 10 ;;probably unnecessary.
+   ;(keyword "Title 10_32") 10 ;;probably unnecessary.
    :Quantity nil
    :SRC nil
    :DemandGroup "RC_NonBOG-War"
@@ -530,7 +504,8 @@
              (tbl/select-fields [:SRC :ARNG :USAR])
              (tbl/table-records)
              (map (fn [{:keys [SRC ARNG USAR] :as r}]
-                    {:SRC SRC :Quantity (long (* unav (+ ARNG USAR)))}))))
+                    (merge cannibalization-record
+                           {:SRC SRC :Quantity (long (* unav (+ ARNG USAR)))})))))
       (->> (tbl/select-fields [:SRC :ARNG :USAR col] data)
            (tbl/rename-fields {col :rcavail})
            (tbl/table-records)
@@ -559,7 +534,7 @@
 ;;jamming intermediate files around.
 ;;FORGE processing is different.
 ;;We have an expected duration that comes from the data, vs. the stated
-;;duration. For now, we'll throw a warning if the duration doesn't match.
+;;duration. For now, we'll throw a warxning if the duration doesn't match.
 ;;Also, we have opts for handling phiv separately.  By default, we treat it
 ;;as a separate DemandGroup for TAA.  We'll specify this in the input.
 ;;As opposed to our other table-based processing, we don't want to resolve
@@ -567,13 +542,35 @@
 ;;of both the phase information and the time series data.  Instead of using our
 ;;memoized get-source like the others, we'll just do the normal resolve-item
 ;;to derive the actual path to use.
-(defmethod agenda-item->demands :FORGE [input-map {:keys [id opts]  :as item}]
+
+;;The FORGE rule is an example of where we allow the rule to determine if it should
+;;override the default merge behavior.  In this case, we want the FORGE demands
+;;to follow their original timeline, but be offset according to the StartDay in
+;;the agenda rule, vs. overriding all the record's StartDay values with a naive
+;;merge.  To accomplish this, the rule can set a :merged metadata entry to truthy
+;;and the auto-merger downstream won't be invoked.  Further, we can just load
+;;our own merge template here (without the StartDay or Duration included) and
+;;merge on our own.  Arguably, that should be the default instead of having to
+;;opt out of merging by convention.  TODO: revisit the opt-out vs. default
+;;behavior of merging.
+(defmethod agenda-item->demands :FORGE [input-map {:keys [id opts StartDay]  :as item}]
+  (assert (some-> StartDay pos?) "Expected StartDay to be a positive int for :FORGE type!")
   (let [path      (closest-source input-map item) ;;path to forge file xlsx or tsv.
-        ]
-    (src-by-day->records path)))
+        merge-fn  (let [f (->merge-template (dissoc item :StartDay :Duration))] ;;Ignore temporal fields.
+                    (fn forge-merger [drec]
+                      (-> drec f (vary-meta assoc :merged true))))
+        t0        (dec StartDay)]
+    (->> (src-by-day->records path)
+         (map (fn [{:keys [StartDay] :as d}]
+                (-> d
+                    (clojure.set/rename-keys {:Title :OITitle})
+                    (update :StartDay + t0))))
+         (mapv merge-fn))))
 
 ;;need to resolve path to project path or absolute path.
 ;;this is mildly crackheaded, but meh.
+;;methods can override the default merge behavior for their agenda
+;;item by associng :merged into the demand record's meta.
 (defn agenda->demands [input-map agenda]
   ;;TODO add validation check for agenda.
   (let [get-source     (memoize (fn [source] ;;we pack this along for rules to reuse.
@@ -581,14 +578,18 @@
                                              (input-map :resources-root)
                                              source))))
         input-map      (assoc input-map :get-source get-source)
-        get-template   (memoize ->merge-template)
-        compute-demand (fn [item]
-                         (let [merge-fn (get-template item)]
+        compute-demand (fn [{:keys [id] :as item}]
+                         (let [merge-fn (->merge-template item)]
                            (->> (agenda-item->demands input-map item)
-                                (map merge-fn))))]
+                                (map (fn [m]
+                                       (let [m (assoc m :agenda/id id)]
+                                         (if (-> m meta :merged)
+                                           m
+                                           (merge-fn m))))))))]
   ;;something like this, but we'd like to make sure the records are ordered correctly according
   (->> agenda
-       (mapcat compute-demand))))
+       (mapcat compute-demand)
+       (map record->demand-record))))
 
 (def agenda-21
   [;;Competition
@@ -606,7 +607,7 @@
     :Priority 4 :StartDay 1 :Duration 1334}
 
    {:id "Rotational" :type :rotational
-    :Priority 5 :StartDay 1 :duration 1334}
+    :Priority 5 :StartDay 1 :Duration 1334}
 
    ;;Conflict
    ;;cannibalization, legacy impl reads from RCAvailable if present and derives %, otherwise default
@@ -620,7 +621,7 @@
     :Priority 3 :StartDay 1335 :Duration 981 :SourceFirst "AC-MIN"}
 
    {:id "Alpha" :type :FORGE   :opts {:separate-phase4? true}
-    :Priority 4 :StartDay 1335 :Duration 981}
+    :Priority 4 :StartDay 1335 :Duration 981} ;;Duration is ignored, here for intent.
 
    ;;Return to Competition
    {:id "Forward_Stationing" :type :fenced
