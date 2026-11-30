@@ -429,6 +429,33 @@
       (throw (ex-info "could not resolve source!"
                       {:in {:item item :agenda/sources sources}})))))
 
+
+;;Fields in Demand files
+(def demand-fields [:Type :Enabled :Priority :Quantity :DemandIndex :StartDay :Duration :Overlap
+                    :SRC :SourceFirst :DemandGroup :Vignette :Operation :Category
+                    :OITitle :Strength])
+
+;;adapte from forge formatter.
+;;Format Vignettes and FORGE maps as Demand data maps
+(defn record->demand-record [{:keys [Quantity Duration StartDay SRC #_ForceCode Title
+                                     Strength Vignette Operation DemandGroup #_Title10_32]}]
+ {:Type     "DemandRecord" ;;Type - 0
+  :Enabled   "TRUE" ;;Enabled - 1
+  :Priority  1 ;;Priority - 2
+  :Quantity  Quantity ;;Quantity (of SRCs) - 3
+  :DemandIndex  1 ;;DemandIndex - 4
+  :StartDay StartDay ;;StartDay - 5
+  :Duration Duration ;;Duration - 6
+  :Overlap  45 ;;Overlap - 7
+  :SRC SRC     ;;SRC - 8
+  :SourceFirst "Uniform" ;;SourceFirst - 9
+  :DemandGroup  (or Vignette (if (= "S-" (subs ForceCode 0 2)) ForceCode "Ungrouped"))
+  :Vignette  Vignette
+  :Operation Operation
+  :Category  "Rotational"
+  :OITitle Title})
+
+
 ;;TODO pickup on col options
 ;;this is a supply demand thing.
 ;;maybe we call it vignette instead.
@@ -510,46 +537,6 @@
            (map (fn [{:keys [SRC ARNG USAR rcavail]}]
                   (merge cannibalization-record
                          {:SRC SRC :Quantity (- (+ ARNG USAR) rcavail)})))))))
-
-;;Option to use non-tabular SRC_by_Day sheet from FORGE in event more specific
-;;phase timing is needed for corner cases
-(comment
-
-  
-  (defn forgefile->records [filename]
-    (let [vignette (clojure.string/replace (last (clojure.string/split filename #"FORGE_")) (str "." (io/fext filename)) "")
-          input (read-forge filename)
-          last-phase (last (sort (:phases input)))]
-      (for [m (flatten (map #(reduce-records (->record % (:phases input))) (:data input)))]
-        (-> (assoc m :DemandGroup vignette) (assoc :Vignette vignette)))))
-  
-  ;;basically just rip the phases from the first row of the sheet,
-  ;;then the data from the rest
-  ;;extract into phases.txt
-  ;;gets the nth row of from excel file in sheet sheet-name
-  (defn get-nth-row [xlsx sheet-name n]
-    (-> xlsx
-        (sheet-rows :sheets #{sheet-name})
-        (get sheet-name)
-        ex/contiguous-rows
-        (nth n)
-        ex/row->vec))
-
-  ;;this is just dumping to forge txt file, not interesting.
-  (defn forge->non-tab [forgefile dir sheetname scenario]
-    (let [phases (get-nth-row forgefile sheetname 0)
-          data   (get (ex/xlsx->tables forgefile :sheetnames [sheetname]
-                                       :options {:default {:skip 1}}) sheetname)
-          fields    (:fields data)
-          outfile   (str (io/as-directory dir) scenario ".txt")
-          line->tsv (fn [line] (str (apply str (for [v line] (str v "\t"))) "\n"))]
-      (when (io/fexists? outfile) (clojure.java.io/delete-file outfile))
-      (spit outfile (line->tsv phases) :append true)
-      (spit outfile (line->tsv fields) :append true)
-      (doseq [line (for [i (range (count (first (:columns data))))]
-                     (map #(nth % i) (:columns data)))]
-        (spit outfile (line->tsv line) :append true))))
-)
 
 
 ;;from forge formatter and m4plugin.
@@ -633,7 +620,7 @@
     :Priority 3 :StartDay 1335 :Duration 981 :SourceFirst "AC-MIN"}
 
    {:id "Alpha" :type :FORGE   :opts {:separate-phase4? true}
-    :Priority 4 :StartDay 1335 :duration 981}
+    :Priority 4 :StartDay 1335 :Duration 981}
 
    ;;Return to Competition
    {:id "Forward_Stationing" :type :fenced
@@ -694,6 +681,8 @@
      ["phase4" 1436 2315]
      ["comp2"  2316 3649]])
 
+  ;;TODO: Can we just allow a tables map?  defines project tables implicitly.
+  ;;easy to mess with.
 (def input-map-AP
   {:resources-root inputs-outputs-path
    :supp-demand-name curr-supply-demand
@@ -768,6 +757,48 @@
 ;:xforms/post   identity ;;optional
 ;:xforms/run    identity ;;optional
 
-
 ;;   :bin-forward? true
 ;;   :forward-names forward-map
+
+
+
+;;obe
+;;Option to use non-tabular SRC_by_Day sheet from FORGE in event more specific
+;;phase timing is needed for corner cases
+(comment
+
+  
+  (defn forgefile->records [filename]
+    (let [vignette (clojure.string/replace (last (clojure.string/split filename #"FORGE_")) (str "." (io/fext filename)) "")
+          input (read-forge filename)
+          last-phase (last (sort (:phases input)))]
+      (for [m (flatten (map #(reduce-records (->record % (:phases input))) (:data input)))]
+        (-> (assoc m :DemandGroup vignette) (assoc :Vignette vignette)))))
+  
+  ;;basically just rip the phases from the first row of the sheet,
+  ;;then the data from the rest
+  ;;extract into phases.txt
+  ;;gets the nth row of from excel file in sheet sheet-name
+  (defn get-nth-row [xlsx sheet-name n]
+    (-> xlsx
+        (sheet-rows :sheets #{sheet-name})
+        (get sheet-name)
+        ex/contiguous-rows
+        (nth n)
+        ex/row->vec))
+
+  ;;this is just dumping to forge txt file, not interesting.
+  (defn forge->non-tab [forgefile dir sheetname scenario]
+    (let [phases (get-nth-row forgefile sheetname 0)
+          data   (get (ex/xlsx->tables forgefile :sheetnames [sheetname]
+                                       :options {:default {:skip 1}}) sheetname)
+          fields    (:fields data)
+          outfile   (str (io/as-directory dir) scenario ".txt")
+          line->tsv (fn [line] (str (apply str (for [v line] (str v "\t"))) "\n"))]
+      (when (io/fexists? outfile) (clojure.java.io/delete-file outfile))
+      (spit outfile (line->tsv phases) :append true)
+      (spit outfile (line->tsv fields) :append true)
+      (doseq [line (for [i (range (count (first (:columns data))))]
+                     (map #(nth % i) (:columns data)))]
+        (spit outfile (line->tsv line) :append true))))
+)
