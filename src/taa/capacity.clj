@@ -1025,6 +1025,7 @@
         sorted (general/align-by ks v)]
     (apply array-map (interleave sorted (map m sorted)))))
 
+;;TODO: get table order in worksheet output sorted.
 (defn process-proj [table-xform proj-tables]
   (let [in (->> proj-tables
                 (keyword-keys) ;;make it familiar for table-xforms convention.
