@@ -1,8 +1,8 @@
 ;;This namespace is used to preprocess TAA inputs and do TAA runs
 ;;using inputs like those specified in the accompanying usage.clj.
 (ns taa.capacity
-  (:require [spork.util.table :as tbl]
-            [spork.util.clipboard :as board]
+  (:require [spork.util [table :as tbl] [general :as general]
+                        [clipboard :as board]]
             [clojure.java.io :as java.io]
             [spork.util.io :as io]
             [spork.util.excel [docjure :as doc]
@@ -13,6 +13,7 @@
             [marathon.analysis :as a]
             [taa.scoring :as score]
             [taa.util :as util]
+            [taa.agenda :as agenda]
             [marathon.processing.pre :as pre]
             [marathon.ces.core :as core]
             [marathon.ces.fill.scope :as scope]
@@ -54,6 +55,26 @@
   "rounds a number, n to an integer number of (num) decimals"
   [num n]
   (read-string (format (str "%." num "f") (float n))))
+
+;;coerce a map to keyword keys.
+(defn keyword-keys [m]
+  (reduce-kv (fn [acc k v]
+               (assoc acc (keyword k) v)) {} m))
+
+;;coerce a map to string keys.
+(defn string-keys [m]
+  (reduce-kv (fn [acc k v]
+               (assoc acc (cond (string? k) k
+                                (keyword? k) (subs (str k) 1)
+                                :else (str k))
+                      v)) {} m))
+
+;;looser variant of spork.util.table/order-fields-by
+(defn align-fields-by [orderfunc tbl]
+  (let [fieldmap       (tbl/table->map tbl)
+        ordered-fields (general/align-by orderfunc (tbl/table-fields tbl))]
+    (reduce (fn [newtbl fld] (tbl/conj-field [fld (get fieldmap fld)] newtbl))
+            tbl/empty-table ordered-fields)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;demand building tools
@@ -985,8 +1006,78 @@
           (save-forge in-path (io/file-path outputs-path ;;TODO: Can we elide the SE- requirement? This is forced.
                                             (str "FORGE_SE-" forge-name ".txt")))))
 
-;;TODO: detect inputmap v2 and dispatch on new codepath in the presence of agenda entries.
-(defn preprocess-taa
+(defn order-proj [m]
+  (let [order-fields (fn [k t]
+                       (if-let [schem (marathon.schemas/get-schema k)]
+                         (align-fields-by (vec (keys schem)) t)
+                   t))]
+    (->> m
+         (reduce-kv (fn [acc k t]
+                      (assoc acc k (order-fields k t)))
+                    {}))))
+(def proj-order [:PolicyRecords :CompositePolicyRecords :PeriodRecords
+                 :Parameters :DemandRecords :SupplyRecords :SRCTagRecords
+                 :GhostProportionsAggregate :RelationRecords])
+(def proj-str-order (mapv name proj-order))
+
+(defn order-keys-by [v m]
+  (let [ks     (keys m)
+        sorted (general/align-by ks v)]
+    (apply array-map (interleave sorted (map m sorted)))))
+
+(defn process-proj [table-xform proj-tables]
+  (let [in (->> proj-tables
+                (keyword-keys) ;;make it familiar for table-xforms convention.
+                (reduce-kv (fn [acc k t]
+                             (assoc acc k (tbl/keywordize-field-names t))) {}))]
+    (->> (if (and table-xform (not= table-xform identity))
+                           (table-xform in)
+                           in)
+         order-proj
+         (reduce-kv (fn [acc k t]
+                      (assoc acc k (tbl/stringify-field-names t))) {})
+         (order-keys-by proj-order))))
+
+;;v2
+;;in updated pipeline, we build tables from inputs.
+;;we excise much of the "magic options" that showed up
+;;from accreted growth, and instead codify them as agenda processing
+;;rules upstream via taa.agenda.
+(defn replace-demand-and-supply-agenda
+  "Load up a marathon workbook and replace the demand records and
+  supply records."
+  [m4-xlsx-path supp-demand-path out-path workbook-recs
+   default-rc-policy periods-path parameters-path
+   {:agenda/keys [items] :as input-map}]
+  (let [initial-tables (-> (as-workbook m4-xlsx-path)
+                           (xl/wb->tables))
+        period-table ((-> (as-workbook periods-path)
+                          (xl/wb->tables)) "PeriodRecords")
+        parameter-table ((-> (as-workbook parameters-path)
+                             (xl/wb->tables)) "Parameters")
+        rc-supply (->> (workbook-recs "SupplyDemand")
+                       (map (fn [{:keys [SRC ARNG USAR]}]
+                              [SRC (int (reduce + (remove nil? [ARNG USAR])))]))
+                       (into {}))
+        ;;TODO: Connect the supply side RCUnavailable computation to the demand side, .e.g.,
+        ;;custom column naming etc. would be really nice.
+        rc-unavailables (unavailables workbook-recs rc-supply)
+
+        demand-table (->> (agenda/agenda->demands input-map items)
+                          util/records->string-name-table)
+        supply-table (supply-table workbook-recs
+                                   default-rc-policy
+                                   rc-unavailables
+                                   input-map)
+        proj-tables  (merge initial-tables {"DemandRecords" demand-table
+                                            "SupplyRecords" supply-table
+                                            "PeriodRecords" period-table
+                                            "Parameters"    parameter-table})
+        table-xform  (input-map :table-xform/pre identity)
+        table-res    (process-proj table-xform proj-tables)]
+    (xl/tables->xlsx out-path table-res)))
+
+(defn preprocess-taa-legacy
   "Does all of the input preprocessing for taa. Returns the path to
   the m4 workbook that was generated as a result."
   [{:keys [resources-root
@@ -1033,8 +1124,49 @@
                                (io/file-path in-root periods-name)
                                (io/file-path in-root parameters-name)
                                input-map)
-    out-path
-    ))
+    out-path))
+;;TODO: detect inputmap v2 and dispatch on new codepath in the presence of agenda entries.
+;;if we detect and agenda/items entry, we don't do the deman builder stuff.
+;;we use a different
+(defn preprocess-taa
+  "Does all of the input preprocessing for taa. Returns the path to
+  the m4 workbook that was generated as a result."
+  [{:keys [resources-root
+           supp-demand-name
+           policy-map-name
+           vignettes
+           default-rc-policy
+           set-demand-params
+           identifier
+           base-m4-name
+           phases
+           compo-lengths
+           reps
+           lower
+           upper
+           threads
+           periods-name
+           parameters-name]
+    :agenda/keys [items] :as input-map}]
+  (if-not items
+    (preprocess-taa-legacy input-map) ;;backwards compat.
+    (let [in-root (if *testing?* "" resources-root)
+          supp-demand-path (io/file-path in-root supp-demand-name)
+          policy-map-path (io/file-path in-root policy-map-name)
+          input-map (assoc input-map :supp-demand-path supp-demand-path)
+          base-m4-path (io/file-path in-root base-m4-name)
+          workbook-recs {"SupplyDemand" ((load-workbook-recs
+                                                supp-demand-path) "SupplyDemand")
+                         "policy_map" (first (vals (load-workbook-recs
+                                                    policy-map-path)))}
+          ;;the Excursion_m4_workbook.xlsx
+          out-path (io/file-path resources-root (str "m4_book_" identifier ".xlsx"))]
+      ;;create a new m4 workbook, replacing the demand and supply worksheets,
+      ;;using the agenda.
+      (replace-demand-and-supply-agenda base-m4-path supp-demand-path out-path
+        workbook-recs default-rc-policy (io/file-path in-root periods-name)
+        (io/file-path in-root parameters-name) input-map)
+      out-path)))
 
 (defn do-taa
   "Highest level entry point to do a TAA run given a map of input

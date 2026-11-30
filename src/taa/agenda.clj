@@ -388,7 +388,8 @@
 (defn record->demand-record [{:keys [Quantity Duration StartDay SRC
                                      Priority Category Vignette Operation
                                      DemandGroup Overlap SourceFirst Tags
-                                     OITitle]}]
+                                     OITitle]
+                              :agenda/keys [id]}]
   {:Type         "DemandRecord" ;;Type - 0
    :Enabled      "TRUE" ;;Enabled - 1
    :Priority     (or Priority 1) ;;Priority - 2
@@ -404,7 +405,8 @@
    :Vignette     (or Vignette Operation)
    :Operation    (or Operation Vignette)
    :Category     (or Category "Rotational")
-   :Tags         (or Tags "{}")})
+   :Tags         (or Tags "{}")
+   :agenda/id    id}) ;;for debugging information.
 
 
 ;;TODO pickup on col options
@@ -559,12 +561,20 @@
         merge-fn  (let [f (->merge-template (dissoc item :StartDay :Duration))] ;;Ignore temporal fields.
                     (fn forge-merger [drec]
                       (-> drec f (vary-meta assoc :merged true))))
-        t0        (dec StartDay)]
-    (->> (src-by-day->records path)
+        t0        (dec StartDay)
+        phiv-fn (if-not (opts :separate-phase4?)
+                  identity
+                  (fn [{:keys [Vignette Operation] :as r}]
+                    (assoc r :DemandGroup
+                           (if (clojure.string/starts-with? Operation "PH IV")
+                             (str Vignette "-PH IV")
+                             Vignette))))]
+    (->> (src-by-day->records path :vignette id)
          (map (fn [{:keys [StartDay] :as d}]
                 (-> d
                     (clojure.set/rename-keys {:Title :OITitle})
-                    (update :StartDay + t0))))
+                    (update :StartDay + t0)
+                    (phiv-fn))))
          (mapv merge-fn))))
 
 ;;need to resolve path to project path or absolute path.
@@ -589,7 +599,9 @@
   ;;something like this, but we'd like to make sure the records are ordered correctly according
   (->> agenda
        (mapcat compute-demand)
-       (map record->demand-record))))
+       (map record->demand-record)
+       (filter (fn [{:keys [Quantity Duration]}]
+                 (and (pos? Quantity) (pos? Duration)))))))
 
 (def agenda-21
   [;;Competition
@@ -624,10 +636,24 @@
     :Priority 4 :StartDay 1335 :Duration 981} ;;Duration is ignored, here for intent.
 
    ;;Return to Competition
-   {:id "Forward_Stationing" :type :fenced
-    :Priority 1  :StartDay 2316 :Duration 1334 :Category "Forward" :SourceFirst "AC-MIN"
-    :region "Forward"}])
+   {:id  "Forward_Stationing" :type :fenced
+    ;;infer that the following is to be merged.
+    :Priority 1  :StartDay 2316 :Duration 1334
+    :Category "Forward" :SourceFirst "AC-MIN"
+    :region "Forward"}
 
+   ;;after forward and before rotational
+   {:id "IRF" :type :rotational  :opts {:column "IRF"}
+    :Priority 3 :StartDay 2316 :Duration 1334}
+
+   {:id "CRF" :type :rotational
+    :Priority 4 :StartDay 2316 :Duration 1334}
+
+   {:id "Rotational" :type :rotational
+    :Priority 5 :StartDay 2316 :Duration 1334}])
+
+;;this changes.  since our conflict length is different, our timings
+;;also change.  can we communicate this more easily?
 (def agenda-71
   (->> agenda-21
        (keep (fn [{:keys [id]}]
@@ -691,7 +717,7 @@
    ;;a default RC policy name
    :default-rc-policy "TAA22-26_RCSurge_Default_Composite_2529_AP"
    ;;an excursion name to prepend to output files
-   :identifier "AP"
+   :identifier "APDemo"
    ;;consolidated mapping of {id data} for resolving
    ;;agenda data when building demand records.
    ;;data may be any input coercable to a table (e.g., a file-path
@@ -701,9 +727,12 @@
                     "Alpha"  "FORGE_A.xlsx" ;;absolute or root-relative.
                     "Beta"   "FORGE_B.xlsx"}
    ;;the name of the agenda file that exists in the resource path
-   :agenda/items  agenda-21
+   :agenda/items    agenda-21
+   ;;apply this fn during the final phase of preprocessing to arbitrarily
+   ;;transform project tables -> new tables.
+   :table-xform/pre identity
    ;;the name of the base marathon file that exists in the resources path.
-   :base-m4-name "m4base.xlsx"
+   :base-m4-name    "m4base.xlsx"
    ;;phases for results.txt
    :phases phases-AP
    :periods-name    "periods_AP.xlsx"    ;;DEPRECATION TARGET
@@ -754,9 +783,9 @@
 ;;can't express more simply in the agenda etc. f :: map of tables -> map of tables
 ;;design tbd, for now it's a hook site.
 
-;:xforms/pre    identity ;;optional
-;:xforms/post   identity ;;optional
-;:xforms/run    identity ;;optional
+;:table-xform/pre    identity ;;optional
+;:table-xform/post   identity ;;optional
+;:table-xform/run    identity ;;optional
 
 ;;   :bin-forward? true
 ;;   :forward-names forward-map
