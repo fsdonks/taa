@@ -603,7 +603,53 @@
        (filter (fn [{:keys [Quantity Duration]}]
                  (and (pos? Quantity) (pos? Duration)))))))
 
-(def agenda-21
+
+;;our refined input-map v2 definition:
+;;allow resources to be defined absolute or root relative.
+;;maybe we defined them specially as $root/....
+;;testing
+(comment
+
+  #_  ;;probably doesn't exist here, but if it did...
+  {:id "CampForwardRC" :type :fenced ;:source supply-demand
+   :Priority 1  :StartDay 1 :Duration 1334 :Category "Forward" :SourceFirst "RC-MIN"
+   :region "Forward"}
+
+  (def inputs-outputs-path (io/file-path "./test/resources/usage"))
+
+  #_
+  (def src-str-branch  (io/file-path inputs-outputs-path "notional.xlsx"))
+
+  (def curr-supply-demand "notional.xlsx")
+
+  ;;Nominal Phase Definitions
+  ;;=========================
+  ;;These correspond to the periods in a typical MARATHON periods worksheet/table.
+  ;;They define the nominal phases we use to report results, and may not map 1:1
+  ;;with the policy change periods (although they typically do).
+
+  ;;Nominal phases will influence our results generated since they form the
+  ;;sampling bins for demand fill,etc. These are an entirely post processing
+  ;;phenomenon. 71 has different phase timings. Let's update this based on the
+  ;;m4book build.
+
+  (def phases-AP
+    [["comp1" 1 1334]
+     ["phase1" 1335 1380]
+     ["phase2" 1381 1425]
+     ["phase3" 1426 1535]
+     ["phase4" 1536 2315]
+     ["comp2"  2316 3649]])
+
+  (def phases-BP
+    [["comp1" 1 1334]
+     ["phase1" 1335 1340]
+     ["phase2" 1341 1345]
+     ["phase3" 1346 1435]
+     ["phase4" 1436 2315]
+     ["comp2"  2316 3649]])
+
+  (def agenda-21
   [;;Competition
    {:id  "Forward_Stationing" :type :fenced
     ;;infer that the following is to be merged.
@@ -651,62 +697,6 @@
 
    {:id "Rotational" :type :rotational
     :Priority 5 :StartDay 2316 :Duration 1334}])
-
-;;this changes.  since our conflict length is different, our timings
-;;also change.  can we communicate this more easily?
-(def agenda-71
-  (->> agenda-21
-       (keep (fn [{:keys [id]}]
-               (not (#{"Alpha" "Alpha_Residual"} id))))
-       (into [{:id "Beta_Residual" :type :rotational ;:source supply-demand
-               :Priority 3 :StartDay 1335 :Duration 981 :SourceFirst "AC-MIN"}
-              {:id "Beta" :type :FORGE   :opts {:separate-phase4? true}
-               :Priority 4 :StartDay 1335 :duration 981}])))
-
-;;our refined input-map v2 definition:
-;;allow resources to be defined absolute or root relative.
-;;maybe we defined them specially as $root/....
-;;testing
-(comment
-
-  #_  ;;probably doesn't exist here, but if it did...
-  {:id "CampForwardRC" :type :fenced ;:source supply-demand
-   :Priority 1  :StartDay 1 :Duration 1334 :Category "Forward" :SourceFirst "RC-MIN"
-   :region "Forward"}
-
-  (def inputs-outputs-path (io/file-path "./test/resources/usage"))
-
-  #_
-  (def src-str-branch  (io/file-path inputs-outputs-path "notional.xlsx"))
-
-  (def curr-supply-demand "notional.xlsx")
-
-  ;;Nominal Phase Definitions
-  ;;=========================
-  ;;These correspond to the periods in a typical MARATHON periods worksheet/table.
-  ;;They define the nominal phases we use to report results, and may not map 1:1
-  ;;with the policy change periods (although they typically do).
-
-  ;;Nominal phases will influence our results generated since they form the
-  ;;sampling bins for demand fill,etc. These are an entirely post processing
-  ;;phenomenon. 71 has different phase timings. Let's update this based on the
-  ;;m4book build.
-
-  (def phases-AP
-    [["comp1" 1 1334]
-     ["phase1" 1335 1380]
-     ["phase2" 1381 1425]
-     ["phase3" 1426 1535]
-     ["phase4" 1536 2315]
-     ["comp2"  2316 3649]])
-
-  (def phases-BP
-    [["comp1" 1 1334]
-     ["phase1" 1335 1340]
-     ["phase2" 1341 1345]
-     ["phase3" 1346 1435]
-     ["phase4" 1436 2315]
-     ["comp2"  2316 3649]])
 
   ;;TODO: Can we just allow a tables map?  defines project tables implicitly.
   ;;easy to mess with.
@@ -766,6 +756,17 @@
 ;;So long as we supply the necessary information for case definition (e.g., a
 ;;valid input map) we can reuse the definitions in our input-map above as a
 ;;template and just modify what changed.
+
+;;this changes.  since our conflict length is different, our timings
+;;also change.  can we communicate this more easily?
+(def agenda-71
+  (->> agenda-21
+       (keep (fn [{:keys [id]}]
+               (not (#{"Alpha" "Alpha_Residual"} id))))
+       (into [{:id "Beta_Residual" :type :rotational ;:source supply-demand
+               :Priority 3 :StartDay 1335 :Duration 981 :SourceFirst "AC-MIN"}
+              {:id "Beta" :type :FORGE   :opts {:separate-phase4? true}
+               :Priority 4 :StartDay 1335 :duration 981}])))
 
 ;;In this case, everything is the same except for the phases, identifier, and
 ;;forge file to use:
