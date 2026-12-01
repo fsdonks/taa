@@ -5,9 +5,9 @@
              [demandanalysis :as analysis]
              [util :as taa-util]]
             [taapost [shave :as shave]
-             [bcd : as bcd]
+             [bcd :as bcd]
              [nlist :as nlist]
-             [util : as u]]
+             [util  :as u]]
             [marathon.analysis.random :as random]
             [demand_builder.forgeformatter :as ff]
             [spork.util [io :as io] [table :as tbl]]
@@ -128,9 +128,9 @@
 ;;:project->reps nil
 ;;on the invocation.
 
-
 ;;currently dumps status output to ./random-out.txt
 ;;unless :run-site is :debug or :cluster, which print to console.
+;;we can abstract this to allow direct input-maps too.
 (defn run-cases [case-map & {:keys [rep-limit]}]
   (let [rep-limit (or rep-limit *rep-limit*)
         project->reps (if rep-limit
@@ -342,37 +342,6 @@
     (->> (-> res nlist/simple-names (tc/rename-columns (fn [k] (name k))))
          (xl/table->xlsx "res.xlsx" "results"))))
 
-;;the complete all-in-one pipeline.
-;;this composes all our prior functions to:
-;; for each case,
-;;   build the taa inputs (m4book and friends),
-;;   execute runs to get supply variation results
-;;   generate unified bar chart data from results
-;;   generate shave-charts for both cases from barchart data
-;;   generate n-list workbook for both scenarios.
-
-;;case-map and stuff have to be defined apriori.
-(defn taa-pipeline
-  [{:keys [case-map nlist-spec unit-detail bcd-path chart-root]}]
-  (build-case-inputs case-map) ;;build m4workbooks for each case.
-  (run-cases case-map)
-  (build-bcds case-map)
-  (build-shave-charts chart-root bcd-path unit-detail)
-  (spit-nlist nlist-spec))
-
-;;only build workbooks, don't do runs.
-(defn taa-pipeline-pre
-  [{:keys [case-map nlist-spec unit-detail bcd-path chart-root]}]
-  (build-case-inputs case-map))
-
-;;build m4workbooks for each case.
-;;only do post processing based of existing workbooks and results.
-(defn taa-pipeline-post
-  [{:keys [case-map nlist-spec unit-detail bcd-path chart-root]}]
-  (build-bcds case-map)
-  (build-shave-charts chart-root bcd-path unit-detail)
-  (spit-nlist nlist-spec))
-
 ;;for reference.
 
 #_(def excursion->alpha {:71 "A" :21 "B" :73 "A3" :23 "B3"})
@@ -390,27 +359,6 @@
 ;;that forward s.t. our shave charts are commensurate.
 
 ;;We also need to compute a chart label from the case names.
-(def nlist-excursions
-  {:only21
-   (assoc default-nlist-spec
-          :cases {"B1" (id->rooted-case "21")})
-   :only23
-   (assoc default-nlist-spec
-          :cases
-          {"B3" (id->rooted-case "23")})
-   :max7121 default-nlist-spec
-   :max7321
-   (assoc default-nlist-spec
-          :cases {"A3" (id->rooted-case "73")
-                  "B1" (id->rooted-case "21")})
-   :max7123
-   (assoc default-nlist-spec
-          :cases {"A1" (id->rooted-case "71")
-                  "B3" (id->rooted-case "23")})
-   :max7323
-   (assoc default-nlist-spec
-          :cases {"A3" (id->rooted-case "73")
-                  "B3" (id->rooted-case "23")})})
 
 (defn sanitize-bcd-all
   [bcd-all-path excursions
@@ -477,16 +425,6 @@
                        {:NG (compos :NG) :RC (compos :RC)})))
       (tc/write! target {:file-type :tsv})))
 
-;;need to add our str vals to our n-lists, this helps.
-#_
-(def src->str (->> (xl/xlsx->tables unit-detail)
-                   vals
-                   first
-                   tbl/keywordize-field-names
-                   tbl/table-records
-                   (reduce (fn [ace {:keys [SRC STR]}]
-                             (assoc ace SRC (long STR))) {})))
-
 ;;Meta
 
 ;;We have multiple cases here.
@@ -532,11 +470,6 @@
         (build-shave-charts chart-root case-bcd-data unit-detail
                             {:scenarios case-labels})))))
 
-;;ex.
-#_
-(post-process-excursions (rooted "bcd-all.txt") default-unit-detail-path
-                         nlist-excursions)
-
 (defn post-process-excursions-nlists [excursions
                                       & {:keys [root]
                                          :or {root @root-path}}]
@@ -551,9 +484,6 @@
         (spit-nlist (assoc spec :case-name nm :root excursion-dir))
         (unpack-rc-nlist src->compos
                          (io/file-path excursion-dir (str nm "_one_n.xlsx")))))))
-#_
-(post-process-excursions-nlists (rooted "bcd-all.txt")
-                                default-unit-detail-path nlist-excursions)
 
 ;;limits post-proc path to doing just the charts...
 ;;ideally we have gated steps that compose together so we can do subtasks
@@ -587,10 +517,6 @@
         (build-shave-charts chart-root case-bcd-data unit-detail
                             {:scenarios case-labels})))))
 
-#_
-(post-process-excursions-charts (rooted "bcd-all.txt")
-                                default-unit-detail-path nlist-excursions)
-
 
 
 ;;We actually have multiple n-list comparisons to do, so we capture them
@@ -605,34 +531,11 @@
 ;;go to compute shave charts, we will prefilter the bcd-all dataset and pass
 ;;that forward s.t. our shave charts are commensurate.
 
-;;TODO: pending spec
-;;::nlist-excursions ::<any-nlist-spec>
 
 ;;TODO: maybe define a with-defaults function that can clean this up
 ;;even further, eliminate the asso default-nlist-spec blah.
 
-;;We also need to compute a chart label from the case names.
-(def nlist-excursions
-  {:only21 (assoc default-nlist-spec
-                  :cases {"B1" (id->rooted-case "21")}
-                  :label "Scenario B1")
-   :only23 (assoc default-nlist-spec
-                  :cases {"B3" (id->rooted-case "23")}
-                  :label "Scenario B3")
-   :max7121 (assoc default-nlist-spec
-                   :label "Max of Scenario A1_B1")
-   :max7321 (assoc default-nlist-spec
-                   :cases {"A3" (id->rooted-case "73")
-                           "B1" (id->rooted-case "21")}
-                   :label "Max of Scenario A3_B1")
-   :max7123 (assoc default-nlist-spec
-                   :cases {"A1" (id->rooted-case "71")
-                           "B3" (id->rooted-case "23")}
-                   :label "Max of Scenario A1_B3")
-   :max7323 (assoc default-nlist-spec
-                   :cases {"A3" (id->rooted-case "73")
-                           "B3" (id->rooted-case "23")}
-                   :label "Max of Scenario A3_B3")})
+
 
 
 ;;can we build this easily?
@@ -664,74 +567,143 @@
 ;;assoc etc.):
 
 ;;TODO: allow inferring file paths
-(def simplest-pipeline-example
-  {:case-map {"21" {:path path-21
-                    :input input-map-21}
-              "23" {:path path-23
-                    :input input-map-23}
-              "71" {:path path-71
-                    :input input-map-71}
-              "73" {:path path-73
-                    :input input-map-73}
-              "23-Malloy" {:path path-23-RC-Malloy
-                           :input input-map-23-RC-Malloy}}
-   :nlist-spec  {:only21  {:cases {"B1"  "21"}
-                           :label "Scenario B1"}
-                 :only23  {:cases {"B3" "23"}
-                           :label "Scenario B3"}
-                 :max7121 {:cases {"A1"  "71"
-                                   "B1" "21"}
-                           :label "Max of Scenario A1_B1"}
-                 :max7321 {:cases {"A3" "73"
-                                   "B1" "21"}
-                           :label "Max of Scenario A3_B1"}
-                 :max7123 {:cases {"A1"  "71"
-                                   "B3"  "23"}
-                           :label "Max of Scenario A1_B3"}
-                 :max7323 {:cases {"A3"  "73"
-                                   "B3"  "23"}
-                           :label "Max of Scenario A3_B3"}
-                 :only23Malloy {:cases  {"B3-Malloy" "23-Malloy"}
-                                :label "Scenario B3 Malloy RC"}}
-   :phase-weights default-phase-weights
-   :unit-detail   default-unit-detail-path ;;seems redundant?!
-   :bcd-path      (io/file-path root-path "bcd.txt")
-   :chart-root    (io/file-path root-path "rcharts")
-   :root-path     root-path ;;could be inferred, dunno.
-   :results-path  results-path
-   :release-path  release-path})
+(comment
+  ;;specification for a typical fleshed out pipeline
+  ;;definition.
+  ;;Big concepts: any keys in the top-level map will be merged in as
+  ;;defaults for the nlist-specs.
+  (def simplest-pipeline-example
+    {:root-path     root-path ;;could be inferred, dunno.
+     :phase-weights default-phase-weights
+     :unit-detail   default-unit-detail-path
+     ;;optional, inferred from root if not supplied.
+     ;;default root/"bcd.txt" path to concat perf data.
+     :bcd-path      (io/file-path root-path "bcd.txt")
+     ;;default root/charts    path to store charts data
+     :chart-root    (io/file-path root-path "rcharts")
+     ;;default root/results-recent path to store sanitized results
+     :results-path  results-path
+     ;;default root/release/ path to copy release files for xfer
+     :release-path  release-path
+     ;;case definitions for path to m4workbooks and inputmaps
+     :case-map {"21" {:path path-21 ;;TODO: could infer this from input-map if not supplied....
+                      :input input-map-21}
+                "23" {:path path-23
+                      :input input-map-23}
+                "71" {:path path-71
+                      :input input-map-71}
+                "73" {:path path-73
+                      :input input-map-73}
+                "23-Malloy" {:path path-23-RC-Malloy
+                             :input input-map-23-RC-Malloy}}
+     :nlist-spec  {:only21  {:cases {"B1"  "21"}
+                             :label "Scenario B1"}
+                   :only23  {:cases {"B3" "23"}
+                             :label "Scenario B3"}
+                   :max7121 {:cases {"A1"  "71"
+                                     "B1" "21"}
+                             :label "Max of Scenario A1_B1"}
+                   :max7321 {:cases {"A3" "73"
+                                     "B1" "21"}
+                             :label "Max of Scenario A3_B1"}
+                   :max7123 {:cases {"A1"  "71"
+                                     "B3"  "23"}
+                             :label "Max of Scenario A1_B3"}
+                   :max7323 {:cases {"A3"  "73"
+                                     "B3"  "23"}
+                             :label "Max of Scenario A3_B3"}
+                   :only23Malloy {:cases  {"B3-Malloy" "23-Malloy"}
+                                  :label "Scenario B3 Malloy RC"}}})
+  )
 
-;;collates all the actual scripting we did
-;;TODO: fix unit-detail-path resolution.
+;;we want the pipeline semantics to be this:
+;;eval the pipeline config and expand out any areas where we have informal specs.
+;;we also merge the root of the pipeline  (- :case-map and :nlist-spec) into the
+;;excursions
+
+(defn expand-pipeline [{:keys [case-map nlist-spec root-path] :as pipeline-cfg}]
+  (let [base-map (dissoc pipeline-cfg :case-map :nlist-spec) ;;we'll merge this into excursion defs.
+        excursions (->> nlist-spec
+                        (reduce-kv
+                         (fn [acc id spec]
+                           (let [new-spec (cond (map? spec)    spec
+                                                (string? spec) (id->rooted-case spec)
+                                                :else (throw (ex-info "unknown excursion!" {:in spec})))]
+                             (assoc acc id (into base-map new-spec)))) {}))]
+    (assoc pipeline-cfg :nlist-spec excursions)))
+
+;;TODO: redocument this.  We now have a single entry point for the
+;;pipeline that assumes we work on the primitive->case->excursion
+;;nomenclature.
+
+;;the complete all-in-one pipeline.
+;;this composes all our prior functions to:
+;; for each case,
+;;   build the taa inputs (m4book and friends),
+;;   execute runs to get supply variation results
+;;   generate unified bar chart data from results
+;;   generate shave-charts for both cases from barchart data
+;;   generate n-list workbook for both scenarios.
+
+;;TODO: compose of modular tasks instead of monolith.
 ;;Maybe rename these closer to build tasks. like prep, execute,
 ;;post-process, release, where release -> prep, execute, post-process
-(defn release-pipeline [{:keys [case-map release-opts unit-detail root-path] :as pipeline-cfg}]
-  (binding [*root* root-path]
-    (build-case-inputs case-map)
-    (run-cases         case-map)
-    (build-bcds        case-map)
-    (post-process-excursions (rooted "bcd-all.txt") unit-detail rc-excursions)
-    ;;this does a lot of work to clean and release stuff, not just rename.
-    (taa.release/rename-excursions pipeline-cfg)))
 
+;;let's get it running for now.
 
-(defn round-vals [t]
-  (let [orig (tbl/table-fields t)]
-    (->> t
-         tbl/table-records
-         (map (fn [r]
-                (reduce-kv
-                 (fn [acc k v]
-                   (assoc ace k
-                          (if (number? v)
-                            (long (Math/round (double v)))
-                            0))) r r)))
-         tbl/records->table
-         (tbl/select-fields orig))))
-
-
+;;we can, of course, build more pipelines on top of this....
+(defn taa-pipeline [pipeline-cfg & {:keys [stages]}]
+  (let [{:keys [case-map nlist-spec unit-detail root-path] :as pipeline-cfg}
+        (expand-pipeline pipeline-cfg)]
+    (binding [*root* root-path]
+        (build-case-inputs case-map)
+        (run-cases         case-map)
+        (build-bcds        case-map)
+        (post-process-excursions (rooted "bcd-all.txt") unit-detail nlist-spec)
+        ;;this does a lot of work to clean and release stuff, not just rename.
+        (taa.release/rename-excursions pipeline-cfg))))
 
 (comment
+
+  ;;OBE?
+  (defn round-vals [t]
+    (let [orig (tbl/table-fields t)]
+      (->> t
+           tbl/table-records
+           (map (fn [r]
+                  (reduce-kv
+                   (fn [acc k v]
+                     (assoc ace k
+                            (if (number? v)
+                              (long (Math/round (double v)))
+                              0))) r r)))
+           tbl/records->table
+           (tbl/select-fields orig))))
+
+
+  ;;case-map and stuff have to be defined apriori.
+  (defn taa-pipeline ;;DEPRECATED
+    [{:keys [case-map nlist-spec unit-detail bcd-path chart-root]}]
+    (build-case-inputs case-map) ;;build m4workbooks for each case.
+    (run-cases case-map)
+    (build-bcds case-map)
+    (build-shave-charts chart-root bcd-path unit-detail)
+    (spit-nlist nlist-spec))
+
+  ;;only build workbooks, don't do runs.
+  (defn taa-pipeline-pre ;;DEPRECATED
+    [{:keys [case-map nlist-spec unit-detail bcd-path chart-root]}]
+    (build-case-inputs case-map))
+
+  ;;build m4workbooks for each case.
+  ;;only do post processing based of existing workbooks and results.
+  (defn taa-pipeline-post ;;DEPRECATED
+    [{:keys [case-map nlist-spec unit-detail bcd-path chart-root]}]
+    (build-bcds case-map)
+    (build-shave-charts chart-root bcd-path unit-detail)
+    (spit-nlist nlist-spec))
+
+
 ;;TODO: make this a reality, can we elide id->rooted-case?
 ;;if :cases is not a case-map, we infer it's an id for a rooted case
 #_
@@ -763,6 +735,7 @@
 
 ;;Examples
 (comment
+  
   ;;TODO: make these examples portable outside of the pipeline ns.
   (def default-bcd-path (rooted "bcd-all.txt"))
 
@@ -776,6 +749,38 @@
   ;;a pipeline.
   (def default-chart-root @root-path)
 
+  ;;We also need to compute a chart label from the case names.
+(def nlist-excursions
+  {:only21 (assoc default-nlist-spec
+                  :cases {"B1" (id->rooted-case "21")}
+                  :label "Scenario B1")
+   :only23 (assoc default-nlist-spec
+                  :cases {"B3" (id->rooted-case "23")}
+                  :label "Scenario B3")
+   :max7121 (assoc default-nlist-spec
+                   :label "Max of Scenario A1_B1")
+   :max7321 (assoc default-nlist-spec
+                   :cases {"A3" (id->rooted-case "73")
+                           "B1" (id->rooted-case "21")}
+                   :label "Max of Scenario A3_B1")
+   :max7123 (assoc default-nlist-spec
+                   :cases {"A1" (id->rooted-case "71")
+                           "B3" (id->rooted-case "23")}
+                   :label "Max of Scenario A1_B3")
+   :max7323 (assoc default-nlist-spec
+                   :cases {"A3" (id->rooted-case "73")
+                           "B3" (id->rooted-case "23")}
+                   :label "Max of Scenario A3_B3")})
+
+  ;;ex.
+  (post-process-excursions (rooted "bcd-all.txt") default-unit-detail-path
+                           nlist-excursions)
+
+  (post-process-excursions-nlists (rooted "bcd-all.txt")
+                                  default-unit-detail-path nlist-excursions)
+
+  (post-process-excursions-charts (rooted "bcd-all.txt")
+                                  default-unit-detail-path nlist-excursions)
 
   ;;we define case definitions as a map of {case {:keys [path input]}} where the
   ;;case key is a string identifier that typically matches the identifier key in
@@ -1041,7 +1046,18 @@
 ;;--------------
 ;;some other visualization API examples.
 
-(comment 
+(comment
+
+  ;;need to add our str vals to our n-lists, this helps.
+  #_
+  (def src->str (->> (xl/xlsx->tables unit-detail)
+                     vals
+                     first
+                     tbl/keywordize-field-names
+                     tbl/table-records
+                     (reduce (fn [ace {:keys [SRC STR]}]
+                               (assoc ace SRC (long STR))) {})))
+  
 #_
 (oz/view! (-> bcd2
               (tc/select-rows (fn [{:keys [phase]}] (= phase "phase3")))
@@ -1106,11 +1122,6 @@
                                                  ;;false for no, don't do ra*rc
                                                  false))
                          src-fixes true))
-
-
-
-
-
 
 ;;we define case definitions as a map of {case {:keys [path input]}} where the
 ;;case key is a string identifier that typically matches the identifier key in
@@ -1179,32 +1190,6 @@
    (build-shave-charts chart-root bcd-path unit-detail)
    (spit-nlist nlist-spec)))
 
-
-;;Workbook Prep
-;;=============
-;;Compiles discrete m4 workbooks with demand, policy, supply settings derived
-;;from the input-map and associated distinct input worksheets. This builds a
-;;single artifact that can be run through typical capacity analysis (it will
-;;include all SRCs by default though). This deterministic artifact will not have
-;;random initial conditions; those are determined later in the pipeline when we
-;;perform our design of experiment using supply variation, which other aspects
-;;of the input-map will parameterize.
-
-;;Note the useage of the *default-rc-ratio*. This is an optional dynamic
-;;variable that we can bind at build-time to define a global default for rc
-;;availability assumptions (specifically how much of RC supply is absorbcd by a
-;;proxy cannibalization demand during conflict). The current api makes it easy
-;;to perform sensitivity analysis on this parameter by varying it and building
-;;different inputs that can be fed into the rest of the pipeline. For now, we
-;;just assume 50% if no availability is specifically provided in the input data.
-;;In default TAA input for SupplyDemand, we will typically have an explicit RCAvailable
-;;column that is used to infer this value empirically.
-
-;;TODO: read and bind default-rc-ratio from the input map etc.
-(defn build-case-inputs [case-map]
-  (doseq [input-map (->> case-map vals (map :input))]
-    (binding [capacity/*default-rc-ratio* 0.5] ;;let's assume this is wired for now.
-      (capacity/preprocess-taa input-map))))
 
 (def rc-excursions
   {:only21 (assoc default-nlist-spec

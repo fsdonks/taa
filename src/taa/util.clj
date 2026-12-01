@@ -49,6 +49,6 @@
     (str lk "-" rk)))
 
 (defn version
-  ([txt] (version txt (str "TAA " (taa-year-range))))
+  ([txt] (version txt (str "TAA " (taa-year))))
   ([txt taa-version] ;;append version/build data to plots.
    (str txt " (" taa-version " I " (time/today) ")")))

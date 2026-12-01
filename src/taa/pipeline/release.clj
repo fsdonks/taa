@@ -1,8 +1,6 @@
 ;;scripts to help us automate will's release process.
 (ns taa.pipeline.release
-  (:require [taa [core :as core]
-             [capacity :as capacity]
-             [util :as taa-util]]
+  (:require [taa  [util :as taa-util]]
             [taapost [shave :as shave]
              [bcd :as bcd]
              [nlist :as nlist]
@@ -18,17 +16,16 @@
 ;;unit-detail dynvar, used for computing cleanup ops and expansions.
 (def ^:dynamic *ud*)
 
-(defn today[]
+(defn today []
   (->> (java.util.Date.)
        (.format (new java.text.SimpleDateFormat "ddMMMyy"))
        (clojure.string/upper-case)))
 
 (defn chart-label [scenario]
-  (let [taa (taa-util/)])
   (str "TAA " (taa-util/taa-year) "_Shave Charts_" scenario"_" (today)))
 
 (defn nlist-label [scenario]
-  (str "TAA " (taa-util/taa-year) "_1-n_" scenario II II (today) ".txt"))
+  (str "TAA " (taa-util/taa-year) "_1-n_" scenario "_" (today) ".txt"))
 
 (defn nlist-table [old]
   (->> old
@@ -41,8 +38,8 @@
    :Scenario :dmetRA :dmetRC :RCunavailable :ACunavailable :STR])
 
 (defn check-rows [& xs]
-  (assert(->> xs (filter identity) (map tc/row-count) (apply=))
-         "Row Counts NOT EQUAL"))
+  (assert (->> xs (filter identity) (map tc/row-count) (apply =))
+          "Row Counts NOT EQUAL"))
 
 (defn clean-bcd [old-path new-path]
   (let [old (tc/dataset old-path {:key-fn keyword :separator "\t"})
@@ -80,9 +77,9 @@
    (for [[score xs] (group-by :Score oml-data)]
      (let [sorted (sort-by (comp - :Excess) xs)]
        (when-not
-           (- >> sorted
-              (partition 2 1)
-              (every? (fn [[l r]] (< (1 :OML) (r :OML)))))
+           (->> sorted
+                (partition 2 1)
+                (every? (fn [[l r]] (< (1 :OML) (r :OML)))))
          [:score score :non-monotonic-oml-excess])))
    (keep identity)
    seq))
@@ -101,10 +98,10 @@
 ;;we just clean nlist and rename charts.
 (defn clean-nlist [old-path new-path]
   (let [{:strs [Combined]} (xl/xlsx->tables old-path)
-        Combined (table->dataset Combined)
+        Combined (taa.util/table->dataset Combined)
         res (-> Combined
                 tbl/keywordize-field-names
-                table->dataset
+                taa.util/table->dataset
                 (assoc :OML (range 1 (inc (tc/row-count
                                            Combined))))
                 (map-cols long [:AC :NG :RC]))
@@ -133,7 +130,7 @@
                      (into {}))
         old-bcd (io/file-path results-path "bcd-all-clean.txt")
         new-bcd (io/file-path release-path "Combined_Bar Chart Data"
-                              (str "TAA " (taa.utils/taa-year) " Bar Chart Data_Combined_" (today)
+                              (str "TAA " (taa.util/taa-year) " Bar Chart Data_Combined_" (today)
                                    ".txt"))
         ud      (-> (tc/dataset unit-detail {:key-fn keyword})
                     (update :STR (fn [xs] (mapv long xs))))]
