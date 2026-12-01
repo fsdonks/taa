@@ -19,66 +19,21 @@
 
 ;;data org:
 
-;;we don't need rename, we can construct it at release time.
-;;if the nlist-spec has a label, we use that label to define the release name.
 
-;;maybe we overload the nlist-spec and store 1 OR MORE specs there.
-;;if it's a single nlist-spect then we coerce it to a multi-case map
-;;with a singleton excursion (e.g. it can be projected onto a release target).
-
-;; ::case-map
-;; {:path  ::path-to-m4book
-;;  :input ::input-map}
-
-;; ::case-results-def
-
-;; ::or :rooted-case-results    ::string
-;;      :case-results-map {:results "results_{id}.txt"
-;;                         :m4book   "m4_book_{id}.txt"
-;;                         :bcd      "bcd_{id}.txt"}
-
-;; ::excursion
-;;  {:cases         :: {case-name ::case-results-def}
-;;   :phase-weights :: {phase double} ;;default-phase-weights
-;;   :unit-detail   ::  path-or-table ;;default-unit-detail-path
-;;   :label         ::  ?string
-;;   :root          ::  ::path}
-
-;; ::nlist-spec
-;; {::keyword ::excursion}
-
-
-;;example.
-
-;; {:nlist-spec
-;;  {:only21 (assoc default-nlist-spec
-;;                  :cases {"B1" (id->rooted-case "21")}
-;;                  :label "Scenario B1")
-;;   :only23 (assoc default-nlist-spec
-;;                  :cases {"B3" (id->rooted-case "23")}
-;;                  :label "Scenario B3")
-;;   :max7121 (assoc default-nlist-spec
-;;                   :label "Max of Scenario A1_B1")
-;;   :max7321 (assoc default-nlist-spec
-;;                   :cases {"A3" (id->rooted-case "73")
-;;                           "B1" (id->rooted-case "21")}
-;;                   :label "Max of Scenario A3_B1")
-;;   :max7123 (assoc default-nlist-spec
-;;                   :cases {"A1" (id->rooted-case "71")
-;;                           "B3" (id->rooted-case "23")}
-;;                   :label "Max of Scenario A1_B3")
-;;   :max7323 (assoc default-nlist-spec
-;;                   :cases {"A3" (id->rooted-case "73")
-;;                           "B3" (id->rooted-case "23")}
-;;                   :label "Max of Scenario A3_B3")
-;;   :only23Malloy (assoc default-nlist-spec
-;;                        :cases  {"B3-Malloy" (id->rooted-case "23-Malloy")}
-;;                        :label "Scenario B3 Malloy RC")}}
-
+;;Refrence taa.pipeline.specs for data model.
+;;elided for now.
+;;TODO: provide some taxonomy explantion here for general refence
+;;and llm bullshit.
 
 ;;little handle we can use to modify the pipeline.
 ;;useful for testing e.g. quick-reps.
+;;this is a crowbar for messing with rep-limits.  could elevate it,
+;;but for now we'll leave it alone (maybe infer from pipeline config)
+;;TODO: infer from pipeline config....
 (def ^:dynamic *rep-limit* nil)
+
+;;this gets bound when we run the pipeline typically, pulled from the
+;;pipeline's :root-path entry.
 (def ^:dynamic *root-path* nil)
 
 ;;convenience function to shorten path defs relative to root.
@@ -324,7 +279,7 @@
 ;;format make-one-n expects.
 (defn unspec [{:keys [cases] :as spec}]
   (let [map-vals (fn [f m]
-                   (reduce-kv (fn [ace k v] (assoc ace k (f v))) mm))]
+                   (reduce-kv (fn [acc k v] (assoc acc k (f v))) m m))]
     (-> spec
         (dissoc :cases)
         (assoc :results (map-vals :results cases)
@@ -341,10 +296,6 @@
                               unit-detail {})]
     (->> (-> res nlist/simple-names (tc/rename-columns (fn [k] (name k))))
          (xl/table->xlsx "res.xlsx" "results"))))
-
-;;for reference.
-
-#_(def excursion->alpha {:71 "A" :21 "B" :73 "A3" :23 "B3"})
 
 ;;We actually have multiple n-list comparisons to do, so we capture them
 ;;here in some excursions. This is small enough we can just
@@ -369,10 +320,10 @@
                     [(-> (io/fname (io/file results))
                          (clojure.string/replace "results" "bcd"))
                      label])
-                  (into{}))
+                  (into {}))
         parent (io/parent-path bcd-all-path)
-        keyfn (fn [{:keys [SRC AC NG RC phase Scenario]}]
-                (str SRC AC NG RC (nth phase 0) Scenario))
+        keyfn  (fn [{:keys [SRC AC NG RC phase Scenario]}]
+                 (str SRC AC NG RC (nth phase 0) Scenario))
         _ (println emap)]
     (-> (tc/dataset bcd-all-path {:separator "\t" :key-fn keyword})
         (tc/map-rows (fn [{:keys [Scenario source] :as r}]
@@ -385,14 +336,17 @@
 
 ;;we currently extract this from SupplyDemand from fm.
 ;;we could pull in from an m4book ... might be smarter to do that but meh.
+;;the only contract is that we have a supply table with
+;;SRC RA ARNG USAR
+;;We expect the SupplyDemand workbook so we'll just do that.
 (defn get-src->compos [supplydemand-path]
   (->> (-> supplydemand-path
            xl/xlsx->tables
            (get "SupplyDemand")
            tbl/keywordize-field-names
            tbl/table-records)
-       (reduce (fn [ace {:keys [SRC RA ARNG USAR]}]
-                 (assoc ace SRC {:AC (long RA) :NG (long ARNG) :RC (long
+       (reduce (fn [acc {:keys [SRC RA ARNG USAR]}]
+                 (assoc acc SRC {:AC (long RA) :NG (long ARNG) :RC (long
                                                                     USAR)}))
                {})))
 
@@ -426,6 +380,15 @@
       (tc/write! target {:file-type :tsv})))
 
 ;;Meta
+;;Need to unify or account for SupplyDemand and UnitDetail.
+;;Right now src->compos assumes SupplyDemand and is computed
+;;from hard link.  Need to lift that out and unify it with unit-detail.
+;;Requirements at [SRC STR BRANCH TITLE|UNTDS RA ARNG USAR]
+;;Somewhere in the inputs, we need to try to derive.
+
+;;Can we just infer that from the supplydemand file from one of
+;;the input maps?  Yeah just supply it.
+;;We can build the table if we need to.
 
 ;;We have multiple cases here.
 ;;We need to generate multiple n-lists.
@@ -437,14 +400,13 @@
 ;;  one for each excursion
 ;;  @root-path/case_{case-name}
 ;;inside we'll have the relevant output files for that case
-
 (defn post-process-excursions [bcd-path unit-detail excursions
                                & {:keys [root]
-                                  :or {root @root-path}}]
+                                  :or {root *root-path*}}]
 ;;we assume we already built bcd-all.txt from all our runs for now.
-  (let [src->compos (get-src->compos (io/file-path @root-path
+  (let [src->compos (get-src->compos (io/file-path *root-path*
                                                    curr-supply-demand))
-        (unpack-re-bcd src->compos bcd-path)
+        _ (unpack-rc-bcd src->compos bcd-path)
         _ (sanitize-bcd-all bcd-path excursions)
         cleaned-bcd-path (rooted "bcd-all-clean.txt")
         bcd-data (u/as-dataset cleaned-bcd-path)
@@ -472,9 +434,9 @@
 
 (defn post-process-excursions-nlists [excursions
                                       & {:keys [root]
-                                         :or {root @root-path}}]
+                                         :or {root *root-path*}}]
   ;;we assume we already built bcd-all.txt from all our runs for now.
-  (let [src->compos (get-src->compos (io/file-path @root-path
+  (let [src->compos (get-src->compos (io/file-path *root-path*
                                                    curr-supply-demand))]
     (doseq [[case-name spec] nlist-excursions]
       (let [nm (name case-name)
@@ -490,9 +452,9 @@
 ;;from prior input....this is too much copy/paste
 (defn post-process-excursions-charts
   [bcd-path unit-detail excursions
-   & {:keys [root] :or {root @root-path}}]
+   & {:keys [root] :or {root *root-path*}}]
   ;;we assume we already built bcd-all.txt from all our runs for now.
-  (let [src->compos (get-src->compos (io/file-path @root-path
+  (let [src->compos (get-src->compos (io/file-path *root-path*
                                                    curr-supply-demand))
         (unpack-rc-bcd src->compos bcd-path)
         _ (sanitize-bcd-all bcd-path excursions)
@@ -645,10 +607,6 @@
 ;;   generate shave-charts for both cases from barchart data
 ;;   generate n-list workbook for both scenarios.
 
-;;TODO: compose of modular tasks instead of monolith.
-;;Maybe rename these closer to build tasks. like prep, execute,
-;;post-process, release, where release -> prep, execute, post-process
-
 ;;let's get it running for now.
 
 ;;we can, of course, build more pipelines on top of this....
@@ -663,6 +621,10 @@
         ;;this does a lot of work to clean and release stuff, not just rename.
         (taa.release/rename-excursions pipeline-cfg))))
 
+;;TODO: compose of modular tasks instead of monolith.
+;;Maybe rename these closer to build tasks. like prep, execute,
+;;post-process, release, where release -> prep, execute, post-process
+
 (comment
 
   ;;OBE?
@@ -673,7 +635,7 @@
            (map (fn [r]
                   (reduce-kv
                    (fn [acc k v]
-                     (assoc ace k
+                     (assoc acc k
                             (if (number? v)
                               (long (Math/round (double v)))
                               0))) r r)))
@@ -735,7 +697,7 @@
 
 ;;Examples
 (comment
-  
+
   ;;TODO: make these examples portable outside of the pipeline ns.
   (def default-bcd-path (rooted "bcd-all.txt"))
 
@@ -747,7 +709,7 @@
 
   ;;High level build task for shave-chart generation intended to be used in
   ;;a pipeline.
-  (def default-chart-root @root-path)
+  (def default-chart-root *root-path*)
 
   ;;We also need to compute a chart label from the case names.
 (def nlist-excursions
@@ -890,10 +852,9 @@
          :forge-files forge-71
          :periods-name "periods_21_23_71.xlsx"))
 
-
 #_
 (def mdc-cases
-  {"71-MDC" {:path (io/file-path @root-path "m4_book_71-MDC.xlsx")
+  {"71-MDC" {:path (io/file-path *root-path* "m4_book_71-MDC.xlsx")
              :input input-map-71-mdc}})
 
 #_
@@ -901,7 +862,7 @@
   (->> (for [pth ["results_21.txt" "results_71.txt"
                   "results 23.txt" "results_73.txt"]]
          (->
-          (tc/dataset (io/file-path @root-path pth)
+          (tc/dataset (io/file-path *root-path* pth)
                       {:separator "\t" :key-fn keyword})
           (assoc :Source pth)))
        (apply tc/concat)))
@@ -1055,8 +1016,8 @@
                      first
                      tbl/keywordize-field-names
                      tbl/table-records
-                     (reduce (fn [ace {:keys [SRC STR]}]
-                               (assoc ace SRC (long STR))) {})))
+                     (reduce (fn [acc {:keys [SRC STR]}]
+                               (assoc acc SRC (long STR))) {})))
   
 #_
 (oz/view! (-> bcd2
@@ -1076,121 +1037,7 @@
 
 )
 
-
-
-;;TODO: update this to use the new stuff, get off of the ass
-;;variable-rep-runs api.
-
-
-;;if you only want to run some SRCS for the 1-n list, do this:
 #_
-(def src-fixes
-  #{"44335K000"
-    "10633P000"})
-
-#_
-(def big-srcs
-  #{"10557KC00"
-    "27523KC00"
-    "19463P200"
-    "09547KB10"
-    "10557KB00"
-    "55508KA00"
-    "41750K000"})
-
-;;redo ra supply variation for 1-n runs
-#_
-(core/time-s
- (core/variable-rep-runs path-2P
-                         (assoc input-map-AP
-                                :transform-proj (capacity/supply-src-filter src-fixes true))
-                         1
-                         (range 1)
-                         "ra-rc50_updates"
-                         24
-                         ;;false for no, don't do ra*rc
-                         false))
-#_
-(core/time-s
- (core/variable-rep-runs path-7P
-                         (assoc input-map-BP
-                                :transform-proj (capacity/supply-src-filter
-                                                 1
-                                                 (range 1)
-                                                 "ra-rc50_updates"
-                                                 24
-                                                 ;;false for no, don't do ra*rc
-                                                 false))
-                         src-fixes true))
-
-;;we define case definitions as a map of {case {:keys [path input]}} where the
-;;case key is a string identifier that typically matches the identifier key in
-;;the input map, path is the path to the m4workbook built earlier, and input is
-;;the in-memory input-map for the case.
-
-;;We need tighter terminology, since these specify a path to a workbook to generate,
-;;and an input-map that specifies how to build the workbook.
-;;When used with the taa pipeline, it also specifies how to resolve paths for building results.
-
-
-;;the complete all-in-one pipeline.
-;;this composes all our prior functions to:
-;; for each case,
-;;   build the taa inputs (m4book and friends),
-;;   execute runs to get supply variation results
-;;   generate unified bar chart data from results
-;;   generate shave-charts for both cases from barchart data
-;;   generate n-list workbook for both scenarios.
-
-;;We provide a map of defaults for the stock taa-pipeline
-;;function.
-
-;;TODO: pipeline spec
-(def pipeline-defaults
-  {:case-map default-cases
-   :nlist-spec default-nlist-spec
-   :unit-detail default-unit-detail-path
-   :bcd-path default-bcd-path
-   :chart-root default-chart-root})
-
-;;this is the base case for our runs.
-;;TODO: elide this.
-(def pipeline-base
-  {:case-map    (select-keys default-cases ["21" "71"])
-   :nlist-spec  default-nlist-spec
-   :unit-detail default-unit-detail-path
-   :bcd-path    default-bcd-path
-   :chart-root  default-chart-root}) ;;TODO: replace default-chart-root here.
-
-;;TODO: yank the pipeline definition out into separate ns.
-
-;;TODO: change the pipeline to allow pieces to be skipped or stop.
-;;simple idea is to allow user-defined functions to get passed in.
-(defn taa-pipeline
-  ([] (taa-pipeline pipeline-defaults))
-  ([{:keys [case-map nlist-spec unit-detail bcd-path chart-root]}]
-   (build-case-inputs case-map) ;;build m4workbooks for each case.
-   (run-cases case-map)
-   (build-bcds case-map)
-   (build-shave-charts chart-root bcd-path unit-detail)
-   (spit-nlist nlist-spec)))
-
-;;only build workbooks, don't do runs.
-(defn taa-pipeline-pre
-  ([] (taa-pipeline-pre pipeline-defaults))
-  ([{:keys [case-map nlist-spec unit-detail bcd-path chart-root]}]
-   (build-case-inputs case-map)))
-
-;;build m4workbooks for each case.
-;;only do post processing based of existing workbooks and results.
-(defn taa-pipeline-post
-  ([] (taa-pipeline-post pipeline-defaults))
-  ([{:keys [case-map nlist-spec unit-detail bcd-path chart-root]}]
-   (build-bcds case-map)
-   (build-shave-charts chart-root bcd-path unit-detail)
-   (spit-nlist nlist-spec)))
-
-
 (def rc-excursions
   {:only21 (assoc default-nlist-spec
                    :cases {"B1" (id->rooted-case "21")}
@@ -1218,6 +1065,7 @@
 
 ;;more customized pipeline example.
 ;;complete release pipeline example.
+#_
 {:case-map {"21" {:path path-21
                   :input input-map-21}
             "23" {:path path-23
