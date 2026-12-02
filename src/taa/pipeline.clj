@@ -389,6 +389,7 @@
 ;;Can we just infer that from the supplydemand file from one of
 ;;the input maps?  Yeah just supply it.
 ;;We can build the table if we need to.
+;;we have input-maps with supplydemand.
 
 ;;We have multiple cases here.
 ;;We need to generate multiple n-lists.
@@ -401,11 +402,10 @@
 ;;  @root-path/case_{case-name}
 ;;inside we'll have the relevant output files for that case
 (defn post-process-excursions [bcd-path unit-detail excursions
-                               & {:keys [root]
+                               & {:keys [root supply-demand]
                                   :or {root *root-path*}}]
 ;;we assume we already built bcd-all.txt from all our runs for now.
-  (let [src->compos (get-src->compos (io/file-path *root-path*
-                                                   curr-supply-demand))
+  (let [src->compos (get-src->compos (io/file-path root supply-demand))
         _ (unpack-rc-bcd src->compos bcd-path)
         _ (sanitize-bcd-all bcd-path excursions)
         cleaned-bcd-path (rooted "bcd-all-clean.txt")
@@ -413,7 +413,7 @@
         derive-bcd-filter (fn [{:keys [cases]}]
                             (->> cases
                                  vals
-                                 (map#(->% :bcd io/file io/fname))
+                                 (map #(-> % :bcd io/file io/fname))
                                  set))]
     (doseq [[case-name spec] excursions]
       (let [nm (name case-name)
@@ -580,19 +580,37 @@
 
 ;;we want the pipeline semantics to be this:
 ;;eval the pipeline config and expand out any areas where we have informal specs.
-;;we also merge the root of the pipeline  (- :case-map and :nlist-spec) into the
-;;excursions
+;;we also merge the root of the pipeline  (without :case-map and :nlist-spec) into the
+;;excursions.
 
-(defn expand-pipeline [{:keys [case-map nlist-spec root-path] :as pipeline-cfg}]
-  (let [base-map (dissoc pipeline-cfg :case-map :nlist-spec) ;;we'll merge this into excursion defs.
+;;we also need to supply information for the post processing step to compute
+;;the original rc compositions to unzip the consolidated supply.
+;;If provided in the top-level (e.g., copying supp-demand-name from an input-map)
+;;then we use that, if not, we derive one from the first case-map entry.
+;;We also check to ensure that all cases are using the exact same supply,
+;;since that's a fixed assumption for now.
+(defn expand-pipeline [{:keys [case-map nlist-spec root-path supp-demand-name] :as pipeline-cfg}]
+  (let [base-map (dissoc pipeline-cfg :case-map :nlist-spec)
+        ;;we'll merge this ^ into excursion defs.
         excursions (->> nlist-spec
                         (reduce-kv
                          (fn [acc id spec]
                            (let [new-spec (cond (map? spec)    spec
                                                 (string? spec) (id->rooted-case spec)
                                                 :else (throw (ex-info "unknown excursion!" {:in spec})))]
-                             (assoc acc id (into base-map new-spec)))) {}))]
-    (assoc pipeline-cfg :nlist-spec excursions)))
+                             (assoc acc id (into base-map new-spec)))) {}))
+        supplies      (->> case-map
+                           vals
+                           (map  (fn [case-map]
+                                   (let [{:keys [supp-demand-name resources-root]}
+                                         (case-map :input)]
+                                     (io/file-path resources-root supp-demand-name)))))
+        supply-demand (or (io/file-path root-path supp-demand-name)
+                          (first supplies))]
+    (when  (not (= (set supplies) #{supply-demand}))
+      (throw (ex-info "Expected Same SupplyDemand file for all cases!"
+                      {:supply supply-demand :case-supplies in})))
+    (assoc pipeline-cfg :nlist-spec excursions :supply-demand supply-demand)))
 
 ;;TODO: redocument this.  We now have a single entry point for the
 ;;pipeline that assumes we work on the primitive->case->excursion
@@ -611,13 +629,14 @@
 
 ;;we can, of course, build more pipelines on top of this....
 (defn taa-pipeline [pipeline-cfg & {:keys [stages]}]
-  (let [{:keys [case-map nlist-spec unit-detail root-path] :as pipeline-cfg}
-        (expand-pipeline pipeline-cfg)]
+  (let [{:keys [case-map nlist-spec unit-detail root-path supply-demand] :as pipeline-cfg}
+        (expand-pipeline pipeline-cfg)]  ;;we can pack the supply/demand
     (binding [*root* root-path]
         (build-case-inputs case-map)
         (run-cases         case-map)
         (build-bcds        case-map)
-        (post-process-excursions (rooted "bcd-all.txt") unit-detail nlist-spec)
+        (post-process-excursions (rooted "bcd-all.txt") unit-detail nlist-spec
+                                 :supply-demand supply-demand)
         ;;this does a lot of work to clean and release stuff, not just rename.
         (taa.release/rename-excursions pipeline-cfg))))
 
