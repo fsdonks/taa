@@ -40,20 +40,12 @@
    ["phase4" 1536 2315]
    ["comp2"  2316 3649]])
 
-(def phases-BP
-  [["comp1" 1 1334]
-   ["phase1" 1335 1340]
-   ["phase2" 1341 1345]
-   ["phase3" 1346 1435]
-   ["phase4" 1436 2315]
-   ["comp2"  2316 3649]])
-
 (def agenda-AP
   [;;Competition
    {:id  "Forward_Stationing" :type :fenced
     ;;infer that the following is to be merged.
     :Priority 1  :StartDay 1 :Duration 1334
-    :Category "Forward" :SourceFirst "AC-MIN"
+    :Category "Forward" :SourceFirst "NOT-RC"
     :region "Forward"}
 
    ;;after forward and before rotational
@@ -72,10 +64,10 @@
     :Priority 1 :StartDay 1335 :Duration 200}
 
    {:id "HD" :type :HD ;:source supply-demand
-    :Priority 2 :StartDay 1335 :Duration 981 :SourceFirst "AC-MIN"}
+    :Priority 2 :StartDay 1335 :Duration 981 :SourceFirst "NOT-AC-MIN"}
 
    {:id "Alpha_Residual" :type :rotational ;:source supply-demand
-    :Priority 3 :StartDay 1335 :Duration 981 :SourceFirst "AC-MIN"}
+    :Priority 3 :StartDay 1335 :Duration 981 :SourceFirst "NOT-RC-MIN"}
 
    {:id "Alpha" :type :FORGE   :opts {:separate-phase4? true}
     :Priority 4 :StartDay 1335 :Duration 981} ;;Duration is ignored, here for intent.
@@ -84,7 +76,7 @@
    {:id  "Forward_Stationing" :type :fenced
     ;;infer that the following is to be merged.
     :Priority 1  :StartDay 2316 :Duration 1334
-    :Category "Forward" :SourceFirst "AC-MIN"
+    :Category "Forward" :SourceFirst "NOT-RC"
     :region "Forward"}
 
    ;;after forward and before rotational
@@ -106,7 +98,7 @@
    ;;a default RC policy name
    :default-rc-policy "TAA22-26_RCSurge_Default_Composite_2529_AP"
    ;;an excursion name to prepend to output files
-   :identifier "APDemo"
+   :identifier "AP"
    ;;consolidated mapping of {id data} for resolving
    ;;agenda data when building demand records.
    ;;data may be any input coercable to a table (e.g., a file-path
@@ -152,18 +144,26 @@
 ;;Deriving Additional Cases
 ;;=========================
 
+(def phases-BP
+  [["comp1" 1 1334]
+   ["phase1" 1335 1340]
+   ["phase2" 1341 1345]
+   ["phase3" 1346 1435]
+   ["phase4" 1436 2315]
+   ["comp2"  2316 3649]])
+
 ;;So long as we supply the necessary information for case definition (e.g., a
 ;;valid input map) we can reuse the definitions in our input-map above as a
 ;;template and just modify what changed.
 
-;;this changes.  since our conflict length is different, our timings
-;;also change.  can we communicate this more easily?
+;;In this case, conflict length is the same, so we don't have changes to other
+;;events.
 (def agenda-BP
   (->> agenda-AP
-       (keep (fn [{:keys [id]}]
-               (not (#{"Alpha" "Alpha_Residual"} id))))
+       (filter (fn [{:keys [id]}]
+                 (not (#{"Alpha" "Alpha_Residual"} id))))
        (into [{:id "Beta_Residual" :type :rotational ;:source supply-demand
-               :Priority 3 :StartDay 1335 :Duration 981 :SourceFirst "AC-MIN"}
+               :Priority 3 :StartDay 1335 :Duration 981 :SourceFirst "NOT-RC-MIN"}
               {:id "Beta" :type :FORGE   :opts {:separate-phase4? true}
                :Priority 4 :StartDay 1335 :duration 981}])))
 
@@ -180,12 +180,16 @@
    "phase3" 0.5
    "phase4" 0.125})
 
+;;slightly explicit, we could inline these but meh.
 (def path-AP (core/m4-path input-map-AP "AP"))
 (def path-BP (core/m4-path input-map-BP "BP"))
 
 ;;parent directory of our inputs, useful for building relative paths later.
 ;;this "should" be equivalent to (input-map-AP :resources-root) by convention.
-(def root-path (io/parent-path path-AP))
+(def root-path    (io/parent-path path-AP))
+(def results-path (io/file-path root-path    "results" #_(pipe/daily-results)))
+(def unit-detail  (io/file-path root-path    "notional.xlsx")) ;;same file for now
+(def release-path (io/file-path results-path "release"))
 
 ;;we define case definitions as a map of {case {:keys [path input]}} where the
 ;;case key is a string identifier that typically matches the identifier key in
@@ -222,3 +226,25 @@
                            :label "Scenario A1"}
                  :onlyBP  {:cases {"B3" "BP"}
                            :label "Scenario B3"}}})
+
+(comment
+  ;;let's test out the pipeline.
+
+  (def ignore (constantly nil))
+  ;;just build the workbooks...
+  (with-redefs [pipe/run-cases  ignore
+                pipe/build-bcds ignore
+                pipe/post-process-excursions ignore
+                taa.pipeline.release/rename-excursions ignore]
+    (pipe/taa-pipeline simplest-pipeline-example))
+
+  (with-redefs [pipe/build-case-inputs ignore
+                ;pipe/run-cases  ignore
+                pipe/build-bcds ignore
+                pipe/post-process-excursions ignore
+                taa.pipeline.release/rename-excursions ignore
+                ]
+    (binding [pipe/*rep-limit* 1]
+      (pipe/taa-pipeline simplest-pipeline-example)))
+
+  )

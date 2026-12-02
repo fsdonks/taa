@@ -3,6 +3,7 @@
   (:require [spork.util.table :as tbl]
             [spork.util.excel.core :as xl]
             [spork.util [io :as io]]
+            [clojure.string]
             [clj-time.core :as time]
             [tablecloth.api :as tc]))
 
@@ -29,6 +30,11 @@
   [{:keys [resources-root identifier]}]
   (io/file-path resources-root (str "edta_supply-" identifier ".xlsx")))
 
+
+;;helper for results labeling relative to day.
+(defn today-mm-dd-yyyy []
+  (let [td (time/today)]
+    (clojure.string/join "-" [(time/month td) (time/day td) (time/year td)]  )))
 
 ;;version function now keys to current year/day by default.
 ;;TODO: thread options into chartopts to deviate from this in the future

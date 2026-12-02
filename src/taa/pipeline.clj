@@ -20,7 +20,6 @@
 
 ;;data org:
 
-
 ;;Refrence taa.pipeline.specs for data model.
 ;;elided for now.
 ;;TODO: provide some taxonomy explantion here for general refence
@@ -41,6 +40,9 @@
 (defn rooted [& subpath]
   (assert (not (nil? *root-path*)) "expected taa.pipeline/*root-path* to be bound, it's nil!")
   (apply io/file-path *root-path* subpath))
+
+(defn daily-results []
+  (str "results-" (taa-util/today-mm-dd-yyyy)))
 
 ;;Workbook Prep
 ;;=============
@@ -925,17 +927,17 @@
   ;;just run the new case.
   (def path-23-RC-Malloy (core/m4-path input-map-23 "23-Malloy"))
 
-  (def rc-pipe
-    {:case-map {"23-Malloy"
-                :path path-23-RC-Malloy
-                :input input-map-23-RC-Malloy}
-     :nlist-spec {:cases {"23-Malloy-only" (id->rooted-case "23-Malloy")}
-                  :phase-weights default-phase-weights
-                  :unit-detail default-unit-detail-path
-                  :root        root-path}
-     :unit-detail default-unit-detail-path ;;seems redundant?!
-     :bcd-path   (io/file-path root-path "bcd-rc.txt")
-     :chart-root (io/file-path root-path "rcharts")})
+  ;; (def rc-pipe
+  ;;   {:case-map {"23-Malloy"
+  ;;               :path path-23-RC-Malloy
+  ;;               :input input-map-23-RC-Malloy}
+  ;;    :nlist-spec {:cases {"23-Malloy-only" (id->rooted-case "23-Malloy")}
+  ;;                 :phase-weights default-phase-weights
+  ;;                 :unit-detail default-unit-detail-path
+  ;;                 :root        root-path}
+  ;;    :unit-detail default-unit-detail-path ;;seems redundant?!
+  ;;    :bcd-path   (io/file-path root-path "bcd-rc.txt")
+  ;;    :chart-root (io/file-path root-path "rcharts")})
 
   ;;builds m4_book_23-Malloy.xlsx
   #_
