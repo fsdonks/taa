@@ -4,6 +4,7 @@
              [requirements :as requirements]
              [demandanalysis :as analysis]
              [util :as taa-util]]
+            [taa.pipeline.release :as release]
             [taapost [shave :as shave]
              [bcd :as bcd]
              [nlist :as nlist]
@@ -431,7 +432,7 @@
                          (io/file-path excursion-dir (str nm "_one_n.xlsx")))
         (build-shave-charts chart-root case-bcd-data unit-detail
                             {:scenarios case-labels})))))
-
+#_
 (defn post-process-excursions-nlists [excursions
                                       & {:keys [root]
                                          :or {root *root-path*}}]
@@ -450,6 +451,7 @@
 ;;limits post-proc path to doing just the charts...
 ;;ideally we have gated steps that compose together so we can do subtasks
 ;;from prior input....this is too much copy/paste
+#_
 (defn post-process-excursions-charts
   [bcd-path unit-detail excursions
    & {:keys [root] :or {root *root-path*}}]
@@ -479,8 +481,6 @@
         (build-shave-charts chart-root case-bcd-data unit-detail
                             {:scenarios case-labels})))))
 
-
-
 ;;We actually have multiple n-list comparisons to do, so we capture them
 ;;here in some excursions. This is small enough we can just
 ;;inline them here.
@@ -496,19 +496,6 @@
 
 ;;TODO: maybe define a with-defaults function that can clean this up
 ;;even further, eliminate the asso default-nlist-spec blah.
-
-
-
-
-;;can we build this easily?
-;;root-path is known.  results-path is variable.
-;;unit-detail is variable.
-;;release-path is variable.
-(def release-cfg
-  {:root-path    (io/file-path "~/OneDrive - DoD365-Sec/Documents/taa2933")
-   :results-path (io/file-path root-path    "results-3-12-2026")
-   :unit-detail  (io/file-path root-path    "unit-detail.xlsx")
-   :release-path (io/file-path results-path "release")})
 
 ;;so a full release-pipeline setup looks like.
 
@@ -589,7 +576,8 @@
 ;;then we use that, if not, we derive one from the first case-map entry.
 ;;We also check to ensure that all cases are using the exact same supply,
 ;;since that's a fixed assumption for now.
-(defn expand-pipeline [{:keys [case-map nlist-spec root-path supp-demand-name] :as pipeline-cfg}]
+(defn expand-pipeline [{:keys [case-map nlist-spec root-path supp-demand-name supply-demand]
+                        :as pipeline-cfg}]
   (let [base-map (dissoc pipeline-cfg :case-map :nlist-spec)
         ;;we'll merge this ^ into excursion defs.
         excursions (->> nlist-spec
@@ -605,11 +593,12 @@
                                    (let [{:keys [supp-demand-name resources-root]}
                                          (case-map :input)]
                                      (io/file-path resources-root supp-demand-name)))))
-        supply-demand (or (io/file-path root-path supp-demand-name)
+        supply-demand (or (some->> supply-demand    (io/file-path root-path))
+                          (some->> supp-demand-name (io/file-path root-path))
                           (first supplies))]
     (when  (not (= (set supplies) #{supply-demand}))
       (throw (ex-info "Expected Same SupplyDemand file for all cases!"
-                      {:supply supply-demand :case-supplies in})))
+                      {:supply supply-demand :case-supplies supplies})))
     (assoc pipeline-cfg :nlist-spec excursions :supply-demand supply-demand)))
 
 ;;TODO: redocument this.  We now have a single entry point for the
@@ -631,21 +620,20 @@
 (defn taa-pipeline [pipeline-cfg & {:keys [stages]}]
   (let [{:keys [case-map nlist-spec unit-detail root-path supply-demand] :as pipeline-cfg}
         (expand-pipeline pipeline-cfg)]  ;;we can pack the supply/demand
-    (binding [*root* root-path]
+    (binding [*root-path* root-path]
         (build-case-inputs case-map)
         (run-cases         case-map)
         (build-bcds        case-map)
         (post-process-excursions (rooted "bcd-all.txt") unit-detail nlist-spec
                                  :supply-demand supply-demand)
         ;;this does a lot of work to clean and release stuff, not just rename.
-        (taa.release/rename-excursions pipeline-cfg))))
+        (release/rename-excursions pipeline-cfg))))
 
 ;;TODO: compose of modular tasks instead of monolith.
 ;;Maybe rename these closer to build tasks. like prep, execute,
 ;;post-process, release, where release -> prep, execute, post-process
 
 (comment
-
   ;;OBE?
   (defn round-vals [t]
     (let [orig (tbl/table-fields t)]
