@@ -41,7 +41,6 @@
   (assert (->> xs (filter identity) (map tc/row-count) (apply =))
           "Row Counts NOT EQUAL"))
 
-(def logged-bcd (atom nil))
 (defn clean-bcd [old-path new-path]
   (let [old (tc/dataset old-path {:key-fn keyword :separator "\t"})
         res (-> (tc/inner-join *ud* old [:SRC])
