@@ -18,8 +18,8 @@
 
 #_
 (def src-str-branch  (io/file-path inputs-outputs-path "notional.xlsx"))
-
 (def curr-supply-demand "notional.xlsx")
+
 
 ;;Nominal Phase Definitions
 ;;=========================
@@ -174,11 +174,16 @@
          :identifier "BP"
          :agenda/items agenda-BP))
 
+;;TODO: we should validate phase weights and phases, make sure nothing
+;;missing or throw a warning.  It'll throw an exception in nlist when we go to
+;;compute scores instead of silently leaving a missing value/0
 (def default-phase-weights
-  {"comp1"  0.25
+  {"comp1"  0.125
+   "phase1" 0.0
    "phase2" 0.125
    "phase3" 0.5
-   "phase4" 0.125})
+   "phase4" 0.125
+   "comp2"  0.125})
 
 ;;slightly explicit, we could inline these but meh.
 (def path-AP (core/m4-path input-map-AP "AP"))
@@ -186,10 +191,10 @@
 
 ;;parent directory of our inputs, useful for building relative paths later.
 ;;this "should" be equivalent to (input-map-AP :resources-root) by convention.
-(def root-path    (io/parent-path path-AP))
-(def results-path (io/file-path root-path    "results" #_(pipe/daily-results)))
-(def unit-detail  (io/file-path root-path    "notional.xlsx")) ;;same file for now
-(def release-path (io/file-path results-path "release"))
+(def root-path         (io/parent-path path-AP))
+(def results-path      (io/file-path root-path    "results" #_(pipe/daily-results)))
+(def unit-detail-path  (io/file-path root-path "SRC_STR_BRANCH.xlsx")) ;;same file for now
+(def release-path      (io/file-path results-path "release"))
 
 ;;we define case definitions as a map of {case {:keys [path input]}} where the
 ;;case key is a string identifier that typically matches the identifier key in
@@ -203,7 +208,7 @@
 (def simplest-pipeline-example
   {:root-path     root-path ;;could be inferred, dunno.
    :phase-weights default-phase-weights
-   :unit-detail   curr-supply-demand ;;used for both.
+   :unit-detail   unit-detail-path ;;used for SRC STR TITLE BRANCH
    ;;optional, inferred if not supplied.
    ;;:supply-demand
    ;;:supp-demand-name
@@ -220,7 +225,8 @@
                     :input input-map-AP}
               "BP" {:path path-BP
                     :input input-map-BP}}
-   :nlist-spec  {:maxAPBP  {:cases {"A3"  "AP"}
+   :nlist-spec  {:maxAPBP  {:cases {"A3"  "AP"
+                                    "B3"  "BP"}
                             :label "Max of Scenario A3_B3"}
                  :onlyAP  {:cases {"A3" "AP"}
                            :label "Scenario A1"}
@@ -246,5 +252,28 @@
                 ]
     (binding [pipe/*rep-limit* 1]
       (pipe/taa-pipeline simplest-pipeline-example)))
+
+  (with-redefs [pipe/build-case-inputs ignore
+                pipe/run-cases  ignore
+                ;pipe/build-bcds ignore
+                pipe/post-process-excursions ignore
+                taa.pipeline.release/rename-excursions ignore]
+    (pipe/taa-pipeline simplest-pipeline-example))
+
+  (with-redefs [pipe/build-case-inputs ignore
+                pipe/run-cases  ignore
+                pipe/build-bcds ignore
+                ;pipe/post-process-excursions ignore
+                taa.pipeline.release/rename-excursions ignore
+                ]
+    (pipe/taa-pipeline simplest-pipeline-example))
+
+  (with-redefs [pipe/build-case-inputs ignore
+                pipe/run-cases  ignore
+                pipe/build-bcds ignore
+                pipe/post-process-excursions ignore
+                ;taa.pipeline.release/rename-excursions ignore
+                ]
+    (pipe/taa-pipeline simplest-pipeline-example))
 
   )

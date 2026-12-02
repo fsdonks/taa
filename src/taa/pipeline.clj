@@ -36,6 +36,19 @@
 ;;pipeline's :root-path entry.
 (def ^:dynamic *root-path* nil)
 
+;;TODO migrate this to taapost.util or something.
+(defn as-dataset [in]
+  (cond (tc/dataset? in) in
+        (string? in)
+        (let [in  (io/file-path in)
+              res (-> in
+                      (tc/dataset {:separator "\t" :key-fn keyword}))]
+          (if (res :$error)
+            (do (println {:Warning "Table at" in " has multiple sets, coercing first"})
+                (-> in (tech.v3.libs.fastexcel/workbook->datasets {:key-fn keyword}) first))
+            res))
+        :else (throw (ex-info "don't know how to coerce to dataset?!" {:in in}))))
+
 ;;convenience function to shorten path defs relative to root.
 (defn rooted [& subpath]
   (assert (not (nil? *root-path*)) "expected taa.pipeline/*root-path* to be bound, it's nil!")
@@ -222,8 +235,8 @@
 ;;supplied and used idempotently.
 (defn build-shave-charts
   ([chart-root bcd-or-path unit-detail-path chart-opts]
-   (let [unit-detail (shave/read-unit-detail unit-detail-path)
-         bcd-data (-> (u/as-dataset bcd-or-path)
+   (let [unit-detail (as-dataset (shave/read-unit-detail unit-detail-path))
+         bcd-data (-> (as-dataset bcd-or-path)
                       (shave/barchart->src-charts unit-detail))]
      (emit-all-shave-charts chart-root bcd-data chart-opts)))
   ([chart-root bcd-or-path unit-detail-path]
@@ -291,12 +304,13 @@
 (defn spit-nlist [nlist-spec]
   (let [{:keys [results m4books unit-detail
                 phase-weights root case-name]}
-         (unspec nlist-spec)
+        (unspec nlist-spec)
+        ud-ds (->> unit-detail as-dataset)
         res (nlist/make-one-n results m4books (or root ".")
                               phase-weights (or (and case-name (str
                                                                 case-name "_one_n"))
                                                 "one_n")
-                              unit-detail {})]
+                              ud-ds {})]
     (->> (-> res nlist/simple-names (tc/rename-columns (fn [k] (name k))))
          (xl/table->xlsx "res.xlsx" "results"))))
 
@@ -315,19 +329,19 @@
 ;;We also need to compute a chart label from the case names.
 
 (defn sanitize-bcd-all
-  [bcd-all-path excursions
-   & {:keys [out-path] :or
-      {out-path "bcd-all-clean.txt"}}]
+  [bcd-all-path excursions & {:keys [out-path] :or
+                              {out-path "bcd-all-clean.txt"}}]
   (let [emap (->> (for [[casename {:keys [cases]}] excursions
                         [label {:keys [results]}] cases]
-                    [(-> (io/fname (io/file results))
-                         (clojure.string/replace "results" "bcd"))
-                     label])
+                    (do
+                      (println {:sanitizing label :results results})
+                      [(-> (io/fname (io/file results))
+                           (clojure.string/replace "results" "bcd"))
+                       label]))
                   (into {}))
         parent (io/parent-path bcd-all-path)
         keyfn  (fn [{:keys [SRC AC NG RC phase Scenario]}]
-                 (str SRC AC NG RC (nth phase 0) Scenario))
-        _ (println emap)]
+                 (str SRC AC NG RC (nth phase 0) Scenario))]
     (-> (tc/dataset bcd-all-path {:separator "\t" :key-fn keyword})
         (tc/map-rows (fn [{:keys [Scenario source] :as r}]
                        (let [new-seen (emap source)
@@ -368,8 +382,8 @@
                                                           :RC (compos :RC)))))
                                           (tbl/records->table)
                                           (tbl/select-fields flds)
-                                          tbl/stringify-field-names)
-                                          (assoc acc k))) {}))]
+                                          tbl/stringify-field-names
+                                          (assoc acc k)))) {}))]
     (io/delete-file-recursively target)
     (xl/tables->xlsx target new-tbls)))
 
@@ -408,11 +422,11 @@
                                & {:keys [root supply-demand]
                                   :or {root *root-path*}}]
 ;;we assume we already built bcd-all.txt from all our runs for now.
-  (let [src->compos (get-src->compos (io/file-path root supply-demand))
+  (let [src->compos (get-src->compos (io/file-path root (clojure.string/replace supply-demand root "")))
         _ (unpack-rc-bcd src->compos bcd-path)
         _ (sanitize-bcd-all bcd-path excursions)
         cleaned-bcd-path (rooted "bcd-all-clean.txt")
-        bcd-data (u/as-dataset cleaned-bcd-path)
+        bcd-data (as-dataset cleaned-bcd-path)
         derive-bcd-filter (fn [{:keys [cases]}]
                             (->> cases
                                  vals
@@ -429,7 +443,7 @@
                                             (source-filter source)))
             case-labels (->> spec :cases keys vec)
             _ (assert (not (empty? case-labels)))]
-        (spit-nlist (assoc spec :case-name nm :root excursion-dir))
+        (spit-nlist (assoc spec :case-name nm :root excursion-dir :unit-detail unit-detail)) ;;lame
         (unpack-rc-nlist src->compos
                          (io/file-path excursion-dir (str nm "_one_n.xlsx")))
         (build-shave-charts chart-root case-bcd-data unit-detail
@@ -463,7 +477,7 @@
         (unpack-rc-bcd src->compos bcd-path)
         _ (sanitize-bcd-all bcd-path excursions)
         cleaned-bcd-path (rooted "bcd-all-clean.txt")
-        bcd-data (u/as-dataset cleaned-bcd-path)
+        bcd-data (as-dataset cleaned-bcd-path)
         derive-bcd-filter (fn [{:keys [cases]}]
                             (->> cases
                                  vals
@@ -572,6 +586,15 @@
 ;;we also merge the root of the pipeline  (without :case-map and :nlist-spec) into the
 ;;excursions.
 
+(defn expand-cases [cases]
+  (->> cases
+       (reduce-kv
+        (fn [acc lbl case-result-def]
+          (assoc acc lbl
+                 (cond (map? case-result-def)    case-result-def
+                       (string? case-result-def) (id->rooted-case case-result-def)
+                       :else (throw (ex-info "unknown excursion!" {:in case-result-def})))))
+        {})))
 ;;we also need to supply information for the post processing step to compute
 ;;the original rc compositions to unzip the consolidated supply.
 ;;If provided in the top-level (e.g., copying supp-demand-name from an input-map)
@@ -584,11 +607,8 @@
         ;;we'll merge this ^ into excursion defs.
         excursions (->> nlist-spec
                         (reduce-kv
-                         (fn [acc id spec]
-                           (let [new-spec (cond (map? spec)    spec
-                                                (string? spec) (id->rooted-case spec)
-                                                :else (throw (ex-info "unknown excursion!" {:in spec})))]
-                             (assoc acc id (into base-map new-spec)))) {}))
+                         (fn [acc id {:keys [cases] :as spec}]
+                           (assoc acc id (into base-map (assoc spec :cases (expand-cases cases))))) {}))
         supplies      (->> case-map
                            vals
                            (map  (fn [case-map]
@@ -602,6 +622,23 @@
       (throw (ex-info "Expected Same SupplyDemand file for all cases!"
                       {:supply supply-demand :case-supplies supplies})))
     (assoc pipeline-cfg :nlist-spec excursions :supply-demand supply-demand)))
+
+;;this will pull all our excursion folders into a results folder, along with our
+;;cleaned bcd-all.
+(defn pack-results [{:keys [root-path results-path nlist-spec] :as pipeline-cfg}]
+  (println [:packaging-results results-path])
+  (doseq [k (keys nlist-spec)]
+    (let [from (io/file-path root-path (name k))
+          to   (io/file-path results-path (name k))]
+      (println [:moving from :to to])
+      (io/deep-copy from to)))
+  (doseq [from (keys nlist-spec)]
+    (io/delete-file-recursively (io/file-path root-path (name from))))
+  (let [from (io/file-path root-path "bcd-all-clean.txt")
+        to   (io/file-path results-path "bcd-all-clean.txt")]
+  (println [:copying from
+            :to to ])
+  (io/fcopy (io/file from) (io/file to))))
 
 ;;TODO: redocument this.  We now have a single entry point for the
 ;;pipeline that assumes we work on the primitive->case->excursion
@@ -619,17 +656,19 @@
 ;;let's get it running for now.
 
 ;;we can, of course, build more pipelines on top of this....
-(defn taa-pipeline [pipeline-cfg & {:keys [stages]}]
-  (let [{:keys [case-map nlist-spec unit-detail root-path supply-demand] :as pipeline-cfg}
-        (expand-pipeline pipeline-cfg)]  ;;we can pack the supply/demand
-    (binding [*root-path* root-path]
-        (build-case-inputs case-map)
-        (run-cases         case-map)
-        (build-bcds        case-map)
-        (post-process-excursions (rooted "bcd-all.txt") unit-detail nlist-spec
-                                 :supply-demand supply-demand)
-        ;;this does a lot of work to clean and release stuff, not just rename.
-        (release/rename-excursions pipeline-cfg))))
+(defn taa-pipeline [{:keys [root-path] :as pipeline-cfg} & {:keys [stages]}]
+  (binding [*root-path* root-path]
+    (let [{:keys [case-map nlist-spec unit-detail root-path supply-demand] :as pipeline-cfg}
+          (expand-pipeline pipeline-cfg)]  ;;we can pack the supply/demand
+      (build-case-inputs case-map)
+      (run-cases         case-map)
+      (build-bcds        case-map)
+      (post-process-excursions (rooted "bcd-all.txt")
+                               (io/file-path root-path (clojure.string/replace unit-detail root-path ""))
+                               nlist-spec
+                               :supply-demand supply-demand)
+      ;;this does a lot of work to clean and release stuff, not just rename.
+      (release/rename-excursions pipeline-cfg))))
 
 ;;TODO: compose of modular tasks instead of monolith.
 ;;Maybe rename these closer to build tasks. like prep, execute,
