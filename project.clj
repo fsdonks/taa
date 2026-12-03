@@ -3,7 +3,7 @@
   :dependencies [[org.clojure/clojure "1.11.1"]
                  [marathon "4.2.20-SNAPSHOT"]
                  [m4peer   "0.1.2-BETA"]
-                 [taapost "def01788ec845dcf19436dada5a14dd16f382d24" #_"0.1.4-SNAPSHOT"
+                 [taapost "686ef860faf251abf7d5217399090c1cad2422fe" #_"0.1.5-SNAPSHOT"
                   #_#_:exclusions [jfree/jfreechart jfree/jfreechart com.taoensso/nippy
                                commons-codec]]
                  ;;override marathon's.  we should ditch the one in m4.
