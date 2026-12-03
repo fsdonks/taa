@@ -199,7 +199,7 @@
 ;;we define case definitions as a map of {case {:keys [path input]}} where the
 ;;case key is a string identifier that typically matches the identifier key in
 ;;the input map, path is the path to the m4workbook built earlier, and input is
-;;the in-memory input-map for the case.x
+;;the in-memory input-map for the case.
 
 ;;specification for a typical fleshed out pipeline
 ;;definition.
@@ -233,14 +233,26 @@
                  :onlyBP  {:cases {"B3" "BP"}
                            :label "Scenario B3"}}})
 
+;;full pipeline invocation, soup-to-nuts
+#_
+(pipe/taa-pipeline simplest-pipeline-example)
+
+;;full pipeline, 1 rep, warn verification level.
+#_
+(binding [taa.pipeline.release/*verify* :warn
+          taa.pipeline/*rep-limit* 1]
+  (pipe/taa-pipeline simplest-pipeline-example))
+
 (comment
   ;;let's test out the pipeline.
 
   (def ignore (constantly nil))
   ;;just build the workbooks...
-  (with-redefs [pipe/run-cases  ignore
+  (with-redefs [;pipe/build-case-inputs ignore
+                pipe/run-cases  ignore
                 pipe/build-bcds ignore
                 pipe/post-process-excursions ignore
+                pipe/pack-results ignore
                 taa.pipeline.release/rename-excursions ignore]
     (pipe/taa-pipeline simplest-pipeline-example))
 
@@ -248,6 +260,7 @@
                 ;pipe/run-cases  ignore
                 pipe/build-bcds ignore
                 pipe/post-process-excursions ignore
+                pipe/pack-results ignore
                 taa.pipeline.release/rename-excursions ignore
                 ]
     (binding [pipe/*rep-limit* 1]
@@ -257,6 +270,7 @@
                 pipe/run-cases  ignore
                 ;pipe/build-bcds ignore
                 pipe/post-process-excursions ignore
+                pipe/pack-results ignore
                 taa.pipeline.release/rename-excursions ignore]
     (pipe/taa-pipeline simplest-pipeline-example))
 
@@ -264,6 +278,7 @@
                 pipe/run-cases  ignore
                 pipe/build-bcds ignore
                 ;pipe/post-process-excursions ignore
+                pipe/pack-results ignore
                 taa.pipeline.release/rename-excursions ignore
                 ]
     (pipe/taa-pipeline simplest-pipeline-example))
@@ -272,8 +287,26 @@
                 pipe/run-cases  ignore
                 pipe/build-bcds ignore
                 pipe/post-process-excursions ignore
-                ;taa.pipeline.release/rename-excursions ignore
+                ;pipe/pack-results ignore
+                taa.pipeline.release/rename-excursions ignore
                 ]
     (pipe/taa-pipeline simplest-pipeline-example))
 
+  ;;with low reps we might be non-monotonic results due to
+  ;;noisy excess stats / sensitivity.
+  ;;we can lower our verification for this stage.
+  (with-redefs [pipe/build-case-inputs ignore
+                pipe/run-cases  ignore
+                pipe/build-bcds ignore
+                pipe/post-process-excursions ignore
+                pipe/pack-results ignore
+                ;taa.pipeline.release/rename-excursions ignore
+                ]
+    (binding [taa.pipeline.release/*verify* :warn]
+      (pipe/taa-pipeline simplest-pipeline-example)))
+
+  ;;full pipeline, 1 rep, warn verification level.
+  (binding [taa.pipeline.release/*verify* :warn
+            taa.pipeline/*rep-limit* 1]
+    (pipe/taa-pipeline simplest-pipeline-example))
   )

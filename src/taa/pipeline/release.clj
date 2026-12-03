@@ -15,6 +15,7 @@
 ;;variable.
 ;;unit-detail dynvar, used for computing cleanup ops and expansions.
 (def ^:dynamic *ud*)
+(def ^:dynamic *verify* :fail)
 
 (defn today []
   (->> (java.util.Date.)
@@ -46,7 +47,6 @@
         res (-> (tc/inner-join *ud* old [:SRC])
                 (tc/select-columns bcd-flds)
                 (tc/rename-columns {:TITLE :Title}))
-        _ (reset! logged-bcd {:old old :new res})
         _ (io/hock new-path "tmp")
         _ (check-rows old res)]
     (tc/write! res new-path {:type :tsv})))
@@ -68,7 +68,7 @@
        (when-not
            (->> sorted
                 (partition 2 1)
-                (every? (fn [[l r]] (< (1 :OML) (r :OML)))))
+                (every? (fn [[l r]] (< (l :OML) (r :OML)))))
          [src :non-monotonic-oml])))
    (keep identity)
    seq))
@@ -80,7 +80,7 @@
        (when-not
            (->> sorted
                 (partition 2 1)
-                (every? (fn [[l r]] (< (1 :OML) (r :OML)))))
+                (every? (fn [[l r]] (< (l :OML) (r :OML)))))
          [:score score :non-monotonic-oml-excess])))
    (keep identity)
    seq))
@@ -91,10 +91,13 @@
                (verify-oml oml-data)
                (verify-excess oml-data)))]
     (when-not (empty? errs)
-      (throw (ex-info (str "non-monotonicity detected: \n"
-                           (clojure.string/join \newline errs)
-                           "\nAborting.")
-                      {:errs errs})))))
+      (if (= *verify* :fail)
+        (throw (ex-info (str "non-monotonicity detected: \n"
+                             (clojure.string/join \newline errs)
+                             "\nAborting.")
+                        {:errs errs}))
+        (println [:WARNING (str "non-monotonicity detected: \n"
+                                (clojure.string/join \newline errs))])))))
 
 ;;we just clean nlist and rename charts.
 (defn clean-nlist [old-path new-path]

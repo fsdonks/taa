@@ -667,6 +667,7 @@
                                (io/file-path root-path (clojure.string/replace unit-detail root-path ""))
                                nlist-spec
                                :supply-demand supply-demand)
+      (pack-results pipeline-cfg)
       ;;this does a lot of work to clean and release stuff, not just rename.
       (release/rename-excursions pipeline-cfg))))
 
