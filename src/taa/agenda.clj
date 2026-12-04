@@ -453,6 +453,11 @@
 ;;how are fenced different?
 ;;this is identical.
 (defmethod agenda-item->demands :fenced [input-map item]
+  (when-not (and (= (item :region) :forward)
+                 (-> (item :compo) #{:ac :rc :ng}))
+    (throw (ex-info "malformed :fenced agenda item"
+                    {:in item
+                     :expected "item should have :region :forward, and :compo one-of #{:ac :ng :rc}"})))
   (vignette->demands input-map item))
 
 

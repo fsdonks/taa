@@ -398,6 +398,8 @@
   stationed units."
   [bin-forward? compo src forward-nums unavailables merge-rc?]
   (let [[ac-forward ng-forward rc-forward] (forward-nums src)
+        ;; _ (println [bin-forward? src compo
+        ;;             (case compo "RA" ac-forward "ARNG" ng-forward rc-forward)])
         unavailable (get-unavailability src unavailables)]
     (str
      ;;start of tag
@@ -476,10 +478,12 @@
 
 ;;TODO: Spec out the supplydemand records, which fields must exist (right now [:SRC :UNTDS :RA :USAR])
 ;;TODO: when we merge, retain the merge info in tags?
+;;we now allow the input-map to contain precomputed forward-nums, e.g. derived upstream,
+;;but we support the legacy derivation if necessary.
 (defn supply-table
   "Create the SupplyRecord for m4 from the SupplyDemand worksheet."
   [record-map rc-default-policy rc-unavailables
-   {:keys [merge-rc? bin-forward?] :as input-map}]
+   {:keys [merge-rc? bin-forward? forward-nums] :as input-map}]
   (let [constant-cols [:SRC :UNTDS :RA :USAR]
         kept-cols (if merge-rc?
                     constant-cols
@@ -496,7 +500,8 @@
         policy-map5 (into {} (map (fn [[s policy]]
                                     [( subs s 0 5) policy])
                                    policy-map))
-        forward-nums (forward-quantities record-map input-map)
+        forward-nums (or forward-nums ;;map of {src [ac ng rc]}
+                         (forward-quantities record-map input-map))
         final-recs (for [{:keys [Component SRC] :as r} tblr
                          :let [policy (if-let [p (policy-map
                                                   SRC)]
@@ -1039,6 +1044,27 @@
                       (assoc acc k (tbl/stringify-field-names t))) {})
          (order-keys-by proj-order))))
 
+;;we just scrape the demand records, pulling out items with
+;;Category "Forward", and lifting :compo from their Tags.
+;;note: we aren't adding totals.  if we have duplicate records,
+;;we'll only have the last value.  this is normal for our forward deployed/fenced
+;;cases, but one can imagine corner cases or unintended setups in the agenda that
+;;could befall a user.
+(defn derive-forward-supply [demand-table]
+  (->> demand-table
+       tbl/keywordize-field-names
+       tbl/table-records
+       (filter (fn [{:keys [Category]}]
+                 (= Category "Forward")))
+       (reduce (fn [acc {:keys [SRC Quantity Tags]}]
+                 (let [{:keys [compo] :or {compo :ac}} (clojure.edn/read-string Tags)]
+                   (update acc SRC (fn [entry]
+                                     (assoc (or entry {:ac nil :ng nil :rc nil})
+                                            compo (long Quantity))))))
+               {})
+       (reduce-kv (fn [acc k {:keys [ac ng rc]}]
+                    (assoc acc k [ac ng rc])) {})))
+
 ;;v2
 ;;in updated pipeline, we build tables from inputs.
 ;;we excise much of the "magic options" that showed up
@@ -1066,10 +1092,11 @@
 
         demand-table (->> (agenda/agenda->demands input-map items)
                           util/records->string-name-table)
+        forward-nums (derive-forward-supply demand-table) ;;(forward-quantities record-map input-map)
         supply-table (supply-table workbook-recs
                                    default-rc-policy
                                    rc-unavailables
-                                   input-map)
+                                   (assoc input-map :forward-nums forward-nums))
         proj-tables  (merge initial-tables {"DemandRecords" demand-table
                                             "SupplyRecords" supply-table
                                             "PeriodRecords" period-table

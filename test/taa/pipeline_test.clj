@@ -42,11 +42,11 @@
 
 (def agenda-AP
   [;;Competition
-   {:id  "Forward_Stationing" :type :fenced
+   {:id  "Forward Stationing" :type :fenced
     ;;infer that the following is to be merged.
     :Priority 1  :StartDay 1 :Duration 1334
     :Category "Forward" :SourceFirst "NOT-RC"
-    :region :forward}
+    :region :forward    :compo  :ac} ;;ac|rc|ng for now.
 
    ;;after forward and before rotational
    {:id "IRF" :type :rotational  :opts {:column "IRF"}
@@ -73,11 +73,11 @@
     :Priority 4 :StartDay 1335 :Duration 981} ;;Duration is ignored, here for intent.
 
    ;;Return to Competition
-   {:id  "Forward_Stationing" :type :fenced
+   {:id  "Forward Stationing" :type :fenced
     ;;infer that the following is to be merged.
     :Priority 1  :StartDay 2316 :Duration 1334
     :Category "Forward" :SourceFirst "NOT-RC"
-    :region :forward}
+    :region :forward    :compo  :ac}
 
    ;;after forward and before rotational
    {:id "IRF" :type :rotational  :opts {:column "IRF"}
@@ -139,6 +139,7 @@
    ;;include no demand should be false unless we are doing the 1-n RA runs.
    :include-no-demand true
    :merge-rc? true
+   :bin-forward? true ;;TODO: static check for this if :fenced are present, or infer.
    })
 
 ;;Deriving Additional Cases
