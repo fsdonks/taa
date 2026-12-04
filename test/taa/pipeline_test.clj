@@ -46,7 +46,7 @@
     ;;infer that the following is to be merged.
     :Priority 1  :StartDay 1 :Duration 1334
     :Category "Forward" :SourceFirst "NOT-RC"
-    :region "Forward"}
+    :region :forward}
 
    ;;after forward and before rotational
    {:id "IRF" :type :rotational  :opts {:column "IRF"}
@@ -77,7 +77,7 @@
     ;;infer that the following is to be merged.
     :Priority 1  :StartDay 2316 :Duration 1334
     :Category "Forward" :SourceFirst "NOT-RC"
-    :region "Forward"}
+    :region :forward}
 
    ;;after forward and before rotational
    {:id "IRF" :type :rotational  :opts {:column "IRF"}
